@@ -1,0 +1,119 @@
+"""Engagement orchestration.
+
+Two equivalent ways to run the agent pipeline:
+
+* :class:`Engine` — a dependency-light driver that steps the orchestrator and
+  specialists directly. It is what the CLI and tests use, so Nemesis runs end to
+  end (in dry-run) without LangGraph installed.
+* :func:`build_graph` — constructs the equivalent ``langgraph.StateGraph`` for
+  operators who want streaming, checkpointing, and resumable engagements.
+
+Both share the same agents, state, and — crucially — the same RoE gate.
+"""
+
+from __future__ import annotations
+
+from .agents import (
+    ExploitAgent,
+    Orchestrator,
+    PostExploitAgent,
+    ReconAgent,
+    ReporterAgent,
+)
+from .config import Settings
+from .roe import RulesOfEngagement
+from .state import EngagementState
+from .tools.registry import ToolRegistry, default_registry
+
+
+def _make_agents(roe: RulesOfEngagement, settings: Settings, registry: ToolRegistry) -> dict:
+    return {
+        "orchestrator": Orchestrator(roe, settings, registry),
+        "recon": ReconAgent(roe, settings, registry),
+        "exploit": ExploitAgent(roe, settings, registry),
+        "post_exploit": PostExploitAgent(roe, settings, registry),
+        "reporter": ReporterAgent(roe, settings, registry),
+    }
+
+
+def _apply(state: EngagementState, update: dict) -> None:
+    """Apply a node's return value to the state, honoring list reducers."""
+    for key, value in update.items():
+        if key in ("findings", "commands", "messages") and isinstance(value, list):
+            state[key] = state.get(key, []) + value
+        elif key == "context" and isinstance(value, dict):
+            merged = dict(state.get("context", {}))
+            merged.update(value)
+            state["context"] = merged
+        else:
+            state[key] = value
+
+
+class Engine:
+    """Runs an engagement to completion (or to the step cap)."""
+
+    def __init__(
+        self,
+        roe: RulesOfEngagement,
+        settings: Settings,
+        registry: ToolRegistry | None = None,
+    ):
+        self.roe = roe
+        self.settings = settings
+        self.registry = registry or default_registry()
+        self.agents = _make_agents(roe, settings, self.registry)
+
+    def run(self, objective: str) -> EngagementState:
+        state: EngagementState = {
+            "objective": objective,
+            "phase": "recon",
+            "step": 0,
+            "findings": [],
+            "commands": [],
+            "messages": [],
+            "context": {},
+        }
+
+        orch = self.agents["orchestrator"]
+        while True:
+            _apply(state, orch.act(state))
+            nxt = state.get("next_agent")
+
+            if nxt == "reporter":
+                _apply(state, self.agents["reporter"].act(state))
+                _apply(state, {"context": {"report_done": True}})
+                break
+
+            if nxt in self.agents:
+                _apply(state, self.agents[nxt].act(state))
+
+            if state.get("step", 0) > self.settings.max_steps + len(self.agents):
+                break  # defensive: never loop unbounded
+
+        return state
+
+
+def build_graph(roe: RulesOfEngagement, settings: Settings, registry: ToolRegistry | None = None):
+    """Build the equivalent LangGraph ``StateGraph`` (requires ``langgraph``)."""
+    from langgraph.graph import END, StateGraph
+
+    registry = registry or default_registry()
+    agents = _make_agents(roe, settings, registry)
+    graph = StateGraph(EngagementState)
+
+    for name, agent in agents.items():
+        graph.add_node(name, agent.act)
+
+    graph.set_entry_point("orchestrator")
+
+    def route(state: EngagementState) -> str:
+        nxt = state.get("next_agent", "reporter")
+        return nxt if nxt in agents else "reporter"
+
+    graph.add_conditional_edges("orchestrator", route,
+                                {n: n for n in agents if n != "orchestrator"})
+    for name in ("recon", "exploit", "post_exploit"):
+        graph.add_edge(name, "orchestrator")
+    graph.add_edge("reporter", END)
+
+    return graph.compile()

@@ -1,0 +1,72 @@
+"""Runtime configuration and model profiles.
+
+Configuration is layered: environment variables (and an optional ``.env`` file)
+provide credentials and defaults, while model *profiles* map each agent role to a
+concrete model. This mirrors how production red-team frameworks route cheaper
+models to high-volume agents (recon) and stronger models to reasoning-heavy ones
+(orchestrator, exploitation).
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Profile(str, Enum):
+    """Model cost/quality profiles."""
+
+    ECO = "eco"    # per-role tiers: cheap where possible, strong where it matters
+    MAX = "max"    # every agent on the strongest tier
+    TEST = "test"  # every agent on the cheapest tier (for CI / dry runs)
+
+
+# Role -> model for each profile. Model strings are LiteLLM identifiers, so any
+# provider LiteLLM supports (Anthropic, OpenAI, Gemini, Ollama, ...) works here.
+_STRONG = "claude-opus-4-8"
+_MID = "claude-sonnet-4-5"
+_CHEAP = "claude-haiku-4-5"
+
+MODEL_PROFILES: dict[Profile, dict[str, str]] = {
+    Profile.ECO: {
+        "orchestrator": _STRONG,
+        "recon": _CHEAP,
+        "exploit": _MID,
+        "post_exploit": _MID,
+        "reporter": _MID,
+        "default": _MID,
+    },
+    Profile.MAX: {role: _STRONG for role in
+                  ("orchestrator", "recon", "exploit", "post_exploit", "reporter", "default")},
+    Profile.TEST: {role: _CHEAP for role in
+                   ("orchestrator", "recon", "exploit", "post_exploit", "reporter", "default")},
+}
+
+
+class Settings(BaseSettings):
+    """Process-wide settings, read from the environment / ``.env``."""
+
+    model_config = SettingsConfigDict(env_prefix="NEMESIS_", env_file=".env", extra="ignore")
+
+    profile: Profile = Profile.ECO
+
+    # Execution
+    sandbox_container: str = "nemesis-sandbox"
+    sandbox_image: str = "nemesis/sandbox:latest"
+    command_timeout: int = 300  # seconds per sandboxed command
+    dry_run: bool = False       # when True, commands are logged, never executed
+
+    # Orchestration guardrails
+    max_steps: int = 40         # hard cap on autonomous agent steps per objective
+
+    # Temperature for model calls
+    temperature: float = 0.2
+
+    def model_for(self, role: str) -> str:
+        table = MODEL_PROFILES[self.profile]
+        return table.get(role, table["default"])
+
+
+def load_settings(**overrides) -> Settings:
+    return Settings(**overrides)

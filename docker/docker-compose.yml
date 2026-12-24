@@ -1,0 +1,31 @@
+# Nemesis execution environment.
+#
+# The sandbox runs on an isolated bridge network, separate from the operator's
+# management plane. Nemesis drives it with `docker exec`. Bring it up before an
+# engagement:
+#
+#     docker compose -f docker/docker-compose.yml up -d --build
+#
+# and tear it down after:
+#
+#     docker compose -f docker/docker-compose.yml down
+#
+# Network reachability from this sandbox to any target is the operator's
+# responsibility and must match the authorized Rules of Engagement.
+
+services:
+  sandbox:
+    build:
+      context: ..
+      dockerfile: docker/sandbox.Dockerfile
+    image: nemesis/sandbox:latest
+    container_name: nemesis-sandbox
+    networks:
+      - sandbox-net
+    # No published ports: nothing is exposed back to the host.
+    restart: "no"
+
+networks:
+  sandbox-net:
+    driver: bridge
+    internal: false  # set to `true` to deny the sandbox all egress except via a proxy
