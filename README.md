@@ -145,10 +145,11 @@ sandbox are needed for CI.
 
 ## Roadmap
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#roadmap). Near-term:
-model-driven planning (replacing the deterministic sequencer), richer tool
-catalog loaded from YAML, Neo4j attack-chain graph, and an MCP server so other
-agents can drive Nemesis.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#roadmap). Model-driven
+planning has an initial version (`nemesis run … --planner model`: an LLM picks
+the next phase and may finish early, bounded by the RoE gate and step cap).
+Near-term: a richer per-tool planning loop, a tool catalog loaded from YAML, a
+Neo4j attack-chain graph, and an MCP server so other agents can drive Nemesis.
 
 ## License
 

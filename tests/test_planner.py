@@ -1,0 +1,81 @@
+from nemesis.agents.planner import ModelPlanner, SequentialPlanner
+from nemesis.config import Profile, load_settings
+from nemesis.graph import Engine
+from nemesis.roe import RulesOfEngagement
+
+
+def make_roe(**kw):
+    base = dict(engagement="t", operator="op", in_scope=("scanme.example.com",))
+    base.update(kw)
+    return RulesOfEngagement.from_dict(base)
+
+
+class FakeLLM:
+    """Returns a canned response, to drive ModelPlanner deterministically."""
+
+    def __init__(self, response: str):
+        self.response = response
+        self.calls = 0
+
+    def complete(self, system, messages):
+        self.calls += 1
+        return self.response
+
+
+# --- SequentialPlanner ---------------------------------------------------
+
+def test_sequential_walks_phases_then_reports():
+    p = SequentialPlanner()
+    assert p.choose_next({"context": {}}) == "recon"
+    assert p.choose_next({"context": {"recon_done": True}}) == "exploit"
+    assert p.choose_next({"context": {"recon_done": True, "exploit_done": True}}) == "post_exploit"
+    done = {"recon_done": True, "exploit_done": True, "post_exploit_done": True}
+    assert p.choose_next({"context": done}) == "reporter"
+
+
+# --- ModelPlanner parsing ------------------------------------------------
+
+def _planner(response: str) -> ModelPlanner:
+    return ModelPlanner(make_roe(), load_settings(planner="model", dry_run=True),
+                        llm=FakeLLM(response))
+
+
+def test_model_valid_choice():
+    out = _planner('{"next": "recon", "reason": "map first"}').choose_next({"context": {}})
+    assert out == "recon"
+
+
+def test_model_report_choice_finishes():
+    assert _planner('{"next": "report"}').choose_next({"context": {}}) == "reporter"
+
+
+def test_model_choice_with_surrounding_text():
+    out = _planner('Sure!\n{"next": "recon", "reason": "x"}\nthanks').choose_next({"context": {}})
+    assert out == "recon"
+
+
+def test_model_invalid_json_falls_back_to_sequential():
+    # unparseable -> deterministic first remaining phase
+    assert _planner("no json here").choose_next({"context": {}}) == "recon"
+
+
+def test_model_out_of_bounds_choice_falls_back():
+    # 'merge_to_prod' is not a valid phase -> fallback
+    assert _planner('{"next": "merge_to_prod"}').choose_next({"context": {}}) == "recon"
+
+
+def test_model_cannot_rerun_completed_phase():
+    # recon already done; model tries to pick it again -> fallback skips to exploit
+    out = _planner('{"next": "recon"}').choose_next({"context": {"recon_done": True}})
+    assert out == "exploit"
+
+
+# --- end-to-end ----------------------------------------------------------
+
+def test_engine_model_planner_dry_run_completes():
+    # EchoLLM (dry-run) yields no valid JSON, so ModelPlanner safely falls back
+    # to the deterministic pipeline and the run still terminates with a report.
+    settings = load_settings(profile=Profile.TEST, dry_run=True, planner="model")
+    state = Engine(make_roe(), settings).run("obj")
+    assert state["phase"] == "done"
+    assert "Nemesis Engagement Report" in state["report"]

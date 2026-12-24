@@ -1,31 +1,41 @@
 """Orchestrator.
 
-Owns the engagement objective and decides which specialist runs next. The MVP
-orchestrator is a deterministic phase sequencer — recon → exploit →
-post-exploit → report — which keeps autonomous runs bounded and easy to audit.
-The ``next_agent`` it writes is what the LangGraph router reads.
+Owns the engagement objective and decides which specialist runs next by
+delegating to a pluggable :class:`~nemesis.agents.planner.Planner`:
 
-A future version can replace the deterministic policy with a model-driven
-planner (see docs/ARCHITECTURE.md) without changing the graph wiring.
+* ``sequential`` — deterministic pipeline (recon → exploit → post-exploit →
+  report). Predictable and the default.
+* ``model`` — an LLM chooses the next phase and may finish early.
+
+Whichever planner is used, the orchestrator enforces a hard step cap so
+autonomous runs stay bounded, and the ``next_agent`` it writes is what the
+LangGraph router / Engine reads. Routing never executes anything; specialists
+and the RoE-gated sandbox do.
 """
 
 from __future__ import annotations
 
+from ..config import Settings
+from ..roe import RulesOfEngagement
 from ..state import EngagementState
+from ..tools.registry import ToolRegistry
 from .base import Agent
-
-# Ordered pipeline. Each entry maps a "done" flag in context to the next agent.
-_PIPELINE = [
-    ("recon_done", "recon"),
-    ("exploit_done", "exploit"),
-    ("post_exploit_done", "post_exploit"),
-    ("report_done", "reporter"),
-]
+from .planner import Planner, make_planner
 
 
 class Orchestrator(Agent):
     role = "orchestrator"
     phase = "recon"
+
+    def __init__(
+        self,
+        roe: RulesOfEngagement,
+        settings: Settings,
+        registry: ToolRegistry,
+        planner: Planner | None = None,
+    ):
+        super().__init__(roe, settings, registry)
+        self.planner = planner or make_planner(roe, settings)
 
     def system_prompt(self) -> str:
         return (
@@ -35,23 +45,19 @@ class Orchestrator(Agent):
         )
 
     def act(self, state: EngagementState) -> dict:
-        ctx = state.get("context", {})
         step = state.get("step", 0)
 
-        # Safety stop: hard cap on autonomous steps.
+        # Safety stop: hard cap on autonomous steps, regardless of planner.
         if step >= self.settings.max_steps:
             return {"next_agent": "reporter", "step": step + 1,
                     "messages": [{"role": self.role, "content": "Step cap reached; finalizing."}]}
 
-        for flag, agent in _PIPELINE:
-            if not ctx.get(flag):
-                phase = "report" if agent == "reporter" else agent
-                return {
-                    "next_agent": agent,
-                    "phase": phase,
-                    "step": step + 1,
-                    "messages": [{"role": self.role, "content": f"Routing to {agent}."}],
-                }
-
-        return {"next_agent": "reporter", "step": step + 1,
-                "messages": [{"role": self.role, "content": "Pipeline complete."}]}
+        nxt = self.planner.choose_next(state)
+        phase = "report" if nxt == "reporter" else nxt
+        return {
+            "next_agent": nxt,
+            "phase": phase,
+            "step": step + 1,
+            "messages": [{"role": self.role,
+                          "content": f"[{self.settings.planner}] routing to {nxt}."}],
+        }

@@ -61,6 +61,9 @@ def run(
     objective: str = typer.Option(..., help="What the engagement should accomplish."),
     roe: str = typer.Option(..., help="Path to the RoE YAML file."),
     profile: Profile = typer.Option(Profile.ECO, help="Model profile."),
+    planner: str = typer.Option(
+        "sequential", help="Routing strategy: 'sequential' or 'model' (LLM-driven)."
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Validate and log; never execute."),
     yes: bool = typer.Option(False, "--yes", help="Skip the interactive scope confirmation."),
     out: str = typer.Option("report.md", help="Where to write the engagement report."),
@@ -78,7 +81,10 @@ def run(
             console.print("[yellow]Aborted: operator did not confirm authorization.[/yellow]")
             raise typer.Exit(1)
 
-    settings = load_settings(profile=profile, dry_run=dry_run)
+    if planner not in ("sequential", "model"):
+        console.print(f"[red]Invalid --planner:[/red] {planner} (use 'sequential' or 'model')")
+        raise typer.Exit(2)
+    settings = load_settings(profile=profile, dry_run=dry_run, planner=planner)
     if dry_run:
         console.print("[cyan]Dry-run: commands will be logged, not executed.[/cyan]")
 

@@ -48,9 +48,8 @@ The return dict is merged into `EngagementState` using list/dict reducers (same
 semantics as LangGraph's annotated reducers), so findings, commands, and
 messages accumulate across the run.
 
-- **Orchestrator** — owns the objective and sequences phases. The MVP uses a
-  deterministic pipeline (recon → exploit → post-exploit → report) with a hard
-  step cap. This keeps autonomous runs bounded and auditable.
+- **Orchestrator** — owns the objective and routes to the next specialist via a
+  pluggable **planner** (see below), under a hard step cap that bounds every run.
 - **Recon** — enumerates concrete in-scope hosts/CIDRs; never needs exploitation
   authorization. Seeds `context` for later agents.
 - **Exploit** — inert unless `allow_exploitation` is true; otherwise it only
@@ -58,6 +57,27 @@ messages accumulate across the run.
 - **Post-exploit** — reasons about demonstrated impact; does not pivot or persist
   autonomously.
 - **Reporter** — renders findings + the full command audit log into `report.md`.
+
+## Planning (routing strategy)
+
+The orchestrator delegates "what runs next" to a `planner.Planner`
+(`config.planner` / `--planner`):
+
+- **`sequential`** (default) — deterministic pipeline: recon → exploit →
+  post-exploit → report. Predictable and fully auditable.
+- **`model`** — an LLM chooses the next phase from the phases not yet completed,
+  and may finish early (e.g. go straight to reporting when nothing is
+  exploitable, or when exploitation is not authorized). This is the autonomous
+  decision.
+
+Model planning is kept safe by construction:
+
+- The planner only **routes**; it never executes. All actions still run through
+  the specialists and the RoE-gated sandbox.
+- Each phase runs **at most once**, so the graph always terminates.
+- Any invalid/unparseable model output **falls back** to the deterministic
+  choice, so a misbehaving model can neither route out of bounds nor stall.
+- The orchestrator's **step cap** applies regardless of planner.
 
 ## Execution model
 
@@ -88,9 +108,9 @@ agents and state.
 
 ## Roadmap
 
-- **Model-driven planner.** Replace the deterministic orchestrator policy with a
-  planning agent that proposes the next action, still bounded by the RoE gate and
-  step cap.
+- **Model-driven planner.** _(initial version shipped — `--planner model`)_ A
+  richer loop could let the planner choose individual tools/targets iteratively,
+  still bounded by the RoE gate and step cap.
 - **YAML tool catalog** with per-tool intrusiveness levels mapped to
   `max_intrusiveness`.
 - **Attack-chain graph** (Neo4j) to persist and visualize how findings connect.
