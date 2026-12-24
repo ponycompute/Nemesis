@@ -1,1 +1,155 @@
 # Nemesis
+
+**An open-source autonomous Red Team AI agent framework for _authorized_ security testing.**
+
+Nemesis orchestrates a team of LLM-driven specialist agents (reconnaissance,
+exploitation, post-exploitation, reporting) to carry out a security engagement
+against systems **you are explicitly authorized to test**. It is inspired by
+projects like [Decepticon](https://github.com/BitterSecurity/Decepticon) and
+built around one non-negotiable principle:
+
+> **Nothing runs until a human operator defines an in-scope target and accepts
+> the Rules of Engagement — and nothing ever touches a target outside that scope.**
+
+> ⚠️ **Legal / ethical use.** Nemesis is for penetration testing, red-team
+> engagements, CTFs, lab environments, and security research **with prior written
+> authorization** for every target. Unauthorized access to computer systems is
+> illegal in most jurisdictions. You are responsible for operating within the law
+> and your authorization. See [Responsible use](#responsible-use).
+
+---
+
+## Why the design looks like this
+
+Autonomous offensive tooling is powerful and easy to misuse. Nemesis puts the
+safety controls in the architecture itself, not in a disclaimer:
+
+- **Default-deny scope gate.** Every command an agent proposes is parsed for its
+  target and checked against the operator-approved scope *before* execution. No
+  identifiable in-scope target → the command is refused and logged.
+- **Operator-approved RoE.** Engagements load a signed-off `roe.yaml`. Active
+  exploitation is **off** unless the RoE explicitly enables it.
+- **Isolated sandbox.** All tooling runs inside a disposable container on an
+  isolated network, never on the operator's host.
+- **Full audit trail.** Every command — executed, blocked, or dry-run — is
+  recorded and rolled into the engagement report.
+- **Dry-run first.** `--dry-run` validates and logs the whole plan without
+  executing anything.
+- **Step cap.** Autonomous runs are hard-bounded so they cannot loop unbounded.
+
+## Architecture at a glance
+
+```
+            ┌───────────────┐
+ objective ─▶│ Orchestrator  │  owns the objective, sequences the phases
+            └──────┬────────┘
+       ┌───────────┼─────────────┬──────────────┐
+       ▼           ▼             ▼              ▼
+   ┌───────┐  ┌─────────┐  ┌────────────┐  ┌──────────┐
+   │ Recon │  │ Exploit │  │PostExploit │  │ Reporter │
+   └───┬───┘  └────┬────┘  └─────┬──────┘  └────┬─────┘
+       └───────────┴─────────────┴──────────────┘
+                         │ every action
+                         ▼
+              ┌────────────────────────┐
+              │  RoE gate + Sandbox     │  scope check → audit → run
+              └────────────────────────┘
+```
+
+- **Models** are provider-agnostic via [LiteLLM](https://docs.litellm.ai/)
+  (Anthropic, OpenAI, Gemini, Ollama, …). Roles are routed per **profile**
+  (`eco` / `max` / `test`).
+- **Orchestration** ships as a dependency-light `Engine` *and* an equivalent
+  [LangGraph](https://langchain-ai.github.io/langgraph/) `StateGraph` for
+  streaming/checkpointing.
+
+Full design: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## Install
+
+```bash
+git clone https://github.com/ponycompute/Nemesis
+cd Nemesis
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env            # add your model provider key(s)
+```
+
+## Quickstart
+
+1. **Define your scope.** Copy the example and edit it for *your* authorized
+   engagement:
+
+   ```bash
+   cp roe.example.yaml roe.yaml
+   # edit roe.yaml — only list targets you are authorized to test
+   ```
+
+2. **Inspect / validate the scope:**
+
+   ```bash
+   nemesis scope show  --roe roe.yaml
+   nemesis scope check --roe roe.yaml app.staging.example.com   # IN / OUT of scope
+   ```
+
+3. **Dry-run the engagement** (nothing is executed):
+
+   ```bash
+   nemesis run --roe roe.yaml --objective "Map the staging web tier" --dry-run
+   ```
+
+4. **Bring up the sandbox and run for real** (only against your authorized scope):
+
+   ```bash
+   docker compose -f docker/docker-compose.yml up -d --build
+   nemesis run --roe roe.yaml --objective "Map the staging web tier"
+   # → writes report.md
+   ```
+
+## Rules of Engagement (`roe.yaml`)
+
+```yaml
+engagement: "Acme Corp external web assessment (Q1)"
+operator: "jane.doe@example.com"
+in_scope:
+  - "*.staging.example.com"
+  - "203.0.113.0/24"
+out_of_scope:              # always wins over in_scope
+  - "admin.staging.example.com"
+allow_exploitation: false  # active testing OFF unless explicitly authorized
+max_intrusiveness: 1
+notes: "Window 02:00-06:00 UTC. Contact soc@example.com."
+```
+
+Scope entries may be hostnames, glob patterns (`*.example.com`), IPs, or CIDRs.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest          # fast, offline (dry-run) suite
+ruff check .
+```
+
+The test suite runs entirely offline (dry-run + `EchoLLM`), so no API keys or
+sandbox are needed for CI.
+
+## Responsible use
+
+- Obtain **written authorization** for every system before testing it.
+- Keep `roe.yaml` under the operator's control; treat it as the engagement's
+  authorization record.
+- Prefer `--dry-run` and the lowest `max_intrusiveness` the engagement allows.
+- Nemesis will refuse out-of-scope actions, but **you** are the final control.
+- Do not use Nemesis against systems you do not own or lack permission to test.
+
+## Roadmap
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#roadmap). Near-term:
+model-driven planning (replacing the deterministic sequencer), richer tool
+catalog loaded from YAML, Neo4j attack-chain graph, and an MCP server so other
+agents can drive Nemesis.
+
+## License
+
+Apache-2.0. See [`LICENSE`](LICENSE).

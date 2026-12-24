@@ -1,0 +1,31 @@
+# Example Rules of Engagement.
+#
+# Copy to `roe.yaml`, fill in YOUR authorized engagement, and keep it under the
+# operator's control. Nemesis refuses to act on any target not listed here.
+#
+# Only list systems you have explicit, written authorization to test.
+
+engagement: "Acme Corp external web assessment (Q1)"
+operator: "jane.doe@example.com"
+
+# Hosts, IPs, CIDRs, or glob patterns that are authorized for testing.
+in_scope:
+  - "*.staging.example.com"
+  - "203.0.113.0/24"
+
+# Explicit exclusions always win over in_scope.
+out_of_scope:
+  - "admin.staging.example.com"
+  - "203.0.113.1"            # gateway — do not touch
+
+# Active exploitation is OFF by default. Set true ONLY if your authorization
+# explicitly permits active/intrusive testing.
+allow_exploitation: false
+
+# 1 = light (recon-grade), higher = more aggressive. Keep as low as the
+# engagement allows.
+max_intrusiveness: 1
+
+notes: >
+  Testing window 02:00-06:00 UTC. Rate-limit scans. Emergency contact:
+  soc@example.com. Stop immediately on any sign of production impact.
