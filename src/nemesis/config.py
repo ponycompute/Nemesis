@@ -10,6 +10,7 @@ models to high-volume agents (recon) and stronger models to reasoning-heavy ones
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -59,6 +60,9 @@ class Settings(BaseSettings):
 
     # Orchestration guardrails
     max_steps: int = 40         # hard cap on autonomous agent steps per objective
+    # Planning strategy: "sequential" (deterministic pipeline) or "model"
+    # (LLM chooses the next phase, bounded by the RoE gate and step cap).
+    planner: Literal["sequential", "model"] = "sequential"
 
     # Temperature for model calls
     temperature: float = 0.2
