@@ -14,6 +14,8 @@ research).
   `allow_exploitation: true`.
 - **Dry-run mode** validates and logs the full plan without executing anything.
 - **Isolated sandbox**: tooling runs in a disposable container, not on the host.
+- **Egress firewall**: the sandbox can reach only the addresses of the current
+  command's in-scope targets, and nothing between commands.
 
 These controls reduce risk but do not transfer legal responsibility. The
 operator is accountable for ensuring every target is authorized.

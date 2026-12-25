@@ -57,6 +57,7 @@ class Settings(BaseSettings):
 
     # Execution
     sandbox_container: str = "nemesis-sandbox"
+    egress_container: str = "nemesis-egress"  # firewall the sandbox sits behind
     sandbox_image: str = "nemesis/sandbox:latest"
     command_timeout: int = 300  # seconds per sandboxed command
     dry_run: bool = False       # when True, commands are logged, never executed

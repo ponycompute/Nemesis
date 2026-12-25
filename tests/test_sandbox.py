@@ -140,8 +140,7 @@ def test_command_runs_as_argv_without_a_shell(monkeypatch):
 
     monkeypatch.setattr("nemesis.tools.sandbox.subprocess.run", fake_run)
     sb = make_mixed_sandbox()
-    sb.settings = load_settings(dry_run=False)
-    sb.run("nmap -sV 10.0.0.5")
+    sb._exec("nmap -sV 10.0.0.5")
     assert calls == [
         ["docker", "exec", sb.settings.sandbox_container, "nmap", "-sV", "10.0.0.5"]
     ]

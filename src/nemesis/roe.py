@@ -150,11 +150,16 @@ class RulesOfEngagement:
         overlap an excluded one. Anything that cannot be parsed is refused.
         """
         parsed = Target.parse(target)
-        if parsed is None:
-            return False
-        if any(self._excludes(parsed, pat) for pat in self.out_of_scope):
+        if parsed is None or self.is_excluded(target):
             return False
         return any(self._covers(parsed, pat) for pat in self.in_scope)
+
+    def is_excluded(self, target: str) -> bool:
+        """True if any part of ``target`` is explicitly out of scope."""
+        parsed = Target.parse(target)
+        return parsed is not None and any(
+            self._excludes(parsed, pat) for pat in self.out_of_scope
+        )
 
     def testable_targets(self, entry: str) -> list[str]:
         """Split an in-scope entry so that excluded addresses are left out.

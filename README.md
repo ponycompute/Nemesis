@@ -29,8 +29,11 @@ safety controls in the architecture itself, not in a disclaimer:
   identifiable in-scope target → the command is refused and logged.
 - **Operator-approved RoE.** Engagements load a signed-off `roe.yaml`. Active
   exploitation is **off** unless the RoE explicitly enables it.
-- **Isolated sandbox.** All tooling runs inside a disposable container on an
-  isolated network, never on the operator's host.
+- **Isolated sandbox.** All tooling runs inside a disposable, unprivileged
+  container, never on the operator's host.
+- **Egress firewall.** While a command runs, the sandbox can reach only the
+  addresses of that command's in-scope targets. Between commands it can reach
+  nothing. Redirects and DNS cannot lead it out of scope.
 - **Full audit trail.** Every command — executed, blocked, or dry-run — is
   recorded and rolled into the engagement report.
 - **Dry-run first.** `--dry-run` validates and logs the whole plan without
@@ -139,6 +142,8 @@ notes: "Window 02:00-06:00 UTC. Contact soc@example.com."
 ```
 
 Scope entries may be hostnames, glob patterns (`*.example.com`), IPs, or CIDRs.
+If an in-scope hostname resolves to a private address, list that address or its
+network too.
 
 ## Development
 
@@ -149,7 +154,9 @@ ruff check .
 ```
 
 The test suite runs entirely offline (dry-run + `EchoLLM`), so no API keys or
-sandbox are needed for CI.
+sandbox are needed. Tests of the egress firewall against real containers run
+separately: `NEMESIS_DOCKER_TESTS=1 pytest tests/integration` (needs Docker and
+the built images).
 
 ## Responsible use
 

@@ -1,0 +1,8 @@
+# Boot policy: nothing in, nothing out. Nemesis replaces this table per command.
+table inet nemesis
+delete table inet nemesis
+table inet nemesis {
+  chain input { type filter hook input priority 0; policy drop; }
+  chain output { type filter hook output priority 0; policy drop; }
+  chain forward { type filter hook forward priority 0; policy drop; }
+}

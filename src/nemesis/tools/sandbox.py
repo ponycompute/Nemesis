@@ -15,13 +15,13 @@ the value of an option listed in :data:`VALUE_OPTIONS`. An argument it does not
 understand is therefore refused, not ignored. Operators extend that table for
 their own tooling.
 
-This checks what a command names, not where its packets go. Redirects and DNS
-can still lead a tool elsewhere, which only an egress policy outside the
-container can stop.
+This checks what a command names. Where its packets may go is limited separately,
+by the per-command firewall policy in :mod:`nemesis.tools.egress`.
 """
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shlex
 import subprocess
@@ -29,6 +29,7 @@ from dataclasses import dataclass
 
 from ..config import Settings
 from ..roe import RulesOfEngagement, ScopeError, Target
+from .egress import EgressError, EgressGuard, EgressPolicy
 
 # Options, per program, whose value is never a network target. Do not list
 # options that take a host, URL, proxy, request header or file of targets.
@@ -127,6 +128,7 @@ class Sandbox:
     def __init__(self, roe: RulesOfEngagement, settings: Settings):
         self.roe = roe
         self.settings = settings
+        self.egress = EgressGuard(settings)
 
     # --- target extraction ----------------------------------------------
 
@@ -163,8 +165,9 @@ class Sandbox:
     def run(self, command: str) -> SandboxResult:
         """Execute ``command`` in the sandbox container, enforcing the RoE.
 
-        Raises :class:`ScopeError` if the command is out of scope. In dry-run
-        mode the command is validated and logged but not executed.
+        Raises :class:`ScopeError` if the command is out of scope or its network
+        egress cannot be confined to its targets. In dry-run mode the command is
+        validated and logged but not executed.
         """
         allowed, reason = self.check(command)
         if not allowed:
@@ -173,6 +176,18 @@ class Sandbox:
         if self.settings.dry_run:
             return SandboxResult(command, exit_code=0, stdout=f"[dry-run] {command}", stderr="")
 
+        policy = EgressPolicy.for_targets(self.roe, self.extract_targets(command))
+        self.egress.verify()
+        try:
+            self.egress.apply(policy)
+            return self._exec(command)
+        finally:
+            # If closing fails, the policy left behind still covers only in-scope
+            # addresses, and the next command cannot run without replacing it.
+            with contextlib.suppress(EgressError):
+                self.egress.close()
+
+    def _exec(self, command: str) -> SandboxResult:
         docker_cmd = [
             "docker", "exec", self.settings.sandbox_container,
             *shlex.split(command),
@@ -185,11 +200,6 @@ class Sandbox:
                 timeout=self.settings.command_timeout,
             )
             return SandboxResult(command, proc.returncode, proc.stdout, proc.stderr)
-        except FileNotFoundError:
-            return SandboxResult(
-                command, 127, "",
-                "docker not found: start the sandbox (see docker/) or use --dry-run",
-            )
         except subprocess.TimeoutExpired:
             return SandboxResult(
                 command, 124, "", f"command timed out after {self.settings.command_timeout}s"

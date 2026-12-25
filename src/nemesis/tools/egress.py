@@ -1,0 +1,189 @@
+"""Network egress policy for the sandbox.
+
+The scope gate checks what a command *names*. This module limits where its
+packets can *go*, so a redirect, a DNS answer or a misbehaving tool cannot take
+the sandbox outside the approved scope.
+
+For each command, on the operator's side and outside the sandbox:
+
+1. Hostnames are resolved once. An address that the RoE excludes, or a
+   non-public one that no in-scope network covers, refuses the command.
+2. The addresses are pinned in the sandbox's ``/etc/hosts``. The sandbox has no
+   DNS access, so a tool sees the same answer that was checked.
+3. The firewall is replaced with one that allows only those addresses. It goes
+   back to denying everything when the command ends.
+
+The firewall lives in the ``egress`` container, whose network namespace the
+sandbox shares (see ``docker/docker-compose.yml``). If any of this cannot be
+verified or applied, the command does not run.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import socket
+import subprocess
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+
+from ..config import Settings
+from ..roe import IPNetwork, RulesOfEngagement, ScopeError, Target
+
+_DOCKER_TIMEOUT = 30  # seconds per control command
+
+
+class EgressError(ScopeError):
+    """Raised when a command's network egress cannot be confined to the scope."""
+
+
+def resolve_host(host: str) -> list[str]:
+    """Return every address ``host`` resolves to from the operator's side."""
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as exc:
+        raise EgressError(f"cannot resolve in-scope host {host!r}: {exc}") from exc
+    return list(dict.fromkeys(str(info[4][0]) for info in infos))
+
+
+@dataclass(frozen=True)
+class EgressPolicy:
+    """The networks one command may reach, and the hostnames pinned to them."""
+
+    networks: tuple[IPNetwork, ...] = ()
+    hosts: tuple[tuple[str, str], ...] = ()  # (address, hostname)
+
+    @classmethod
+    def for_targets(
+        cls,
+        roe: RulesOfEngagement,
+        targets: Iterable[str],
+        resolve: Callable[[str], list[str]] = resolve_host,
+    ) -> EgressPolicy:
+        networks: list[IPNetwork] = []
+        hosts: list[tuple[str, str]] = []
+        for raw in targets:
+            roe.assert_target(raw)
+            target = Target.parse(raw)
+            if target is None or (target.net is None and target.host is None):
+                raise EgressError(f"cannot determine the network of target {raw!r}")
+            if target.net is not None:
+                networks.append(target.net)
+                continue
+            addresses = resolve(target.host)
+            if not addresses:
+                raise EgressError(f"in-scope host {target.host!r} has no address")
+            for address in addresses:
+                resolved = Target.parse(address)
+                if resolved is None or resolved.net is None:
+                    raise EgressError(f"{target.host!r} resolved to unusable {address!r}")
+                _check_resolved(roe, target.host, resolved)
+                networks.append(resolved.net)
+                hosts.append((str(resolved.net.network_address), target.host))
+        return cls(tuple(dict.fromkeys(networks)), tuple(dict.fromkeys(hosts)))
+
+    def ruleset(self) -> str:
+        """An nftables script that atomically replaces the current policy."""
+        accept = []
+        for version, family in ((4, "ip"), (6, "ip6")):
+            nets = ipaddress.collapse_addresses(n for n in self.networks if n.version == version)
+            if elements := ", ".join(str(n) for n in nets):
+                accept.append(f"    {family} daddr {{ {elements} }} accept")
+        return "\n".join([
+            "table inet nemesis",
+            "delete table inet nemesis",
+            "table inet nemesis {",
+            "  chain input {",
+            "    type filter hook input priority 0; policy drop;",
+            "    ct state established,related accept",
+            "  }",
+            "  chain output {",
+            "    type filter hook output priority 0; policy drop;",
+            # Loopback gets no exception: Docker's DNS proxy listens there and
+            # would forward lookups for any name.
+            *accept,
+            "    reject with icmpx type admin-prohibited",
+            "  }",
+            "  chain forward { type filter hook forward priority 0; policy drop; }",
+            "}",
+            "",
+        ])
+
+    def hosts_file(self) -> str:
+        lines = ["127.0.0.1 localhost", *(f"{addr} {name}" for addr, name in self.hosts)]
+        return "\n".join(lines) + "\n"
+
+
+def _check_resolved(roe: RulesOfEngagement, host: str, resolved: Target) -> None:
+    address = str(resolved.net.network_address)
+    if roe.is_excluded(address):
+        raise EgressError(f"in-scope host {host!r} resolves to excluded address {address}")
+    # Whoever controls a target's DNS could point it at the operator's own
+    # network, so internal addresses need explicit approval by address.
+    if not resolved.net.network_address.is_global and not roe.is_target_in_scope(address):
+        raise EgressError(
+            f"in-scope host {host!r} resolves to non-public address {address}; "
+            "add that address or its network to in_scope if it is authorized"
+        )
+
+
+class EgressGuard:
+    """Applies policies to the firewall container the sandbox sits behind."""
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    def verify(self) -> None:
+        """Refuse unless the sandbox really is behind the firewall, unprivileged."""
+        egress, sandbox = self._inspect(
+            self.settings.egress_container, self.settings.sandbox_container
+        )
+        host = sandbox["HostConfig"]
+        confined = (
+            host.get("NetworkMode") == f"container:{egress['Id']}"
+            and not host.get("Privileged")
+            and not host.get("CapAdd")
+            and "ALL" in (host.get("CapDrop") or [])
+        )
+        if not confined:
+            raise EgressError(
+                f"sandbox {self.settings.sandbox_container!r} is not confined by "
+                f"{self.settings.egress_container!r}; recreate both from "
+                "docker/docker-compose.yml"
+            )
+
+    def apply(self, policy: EgressPolicy) -> None:
+        self._in_egress(["tee", "/etc/hosts"], policy.hosts_file())
+        self._in_egress(["nft", "-f", "-"], policy.ruleset())
+
+    def close(self) -> None:
+        """Return to denying everything."""
+        self.apply(EgressPolicy())
+
+    # --- docker -----------------------------------------------------------
+
+    def _inspect(self, *containers: str) -> list[dict]:
+        return json.loads(self._docker(["inspect", "--type", "container", *containers]))
+
+    def _in_egress(self, argv: list[str], stdin: str) -> None:
+        self._docker(["exec", "-i", self.settings.egress_container, *argv], stdin)
+
+    @staticmethod
+    def _docker(args: list[str], stdin: str = "") -> str:
+        try:
+            proc = subprocess.run(
+                ["docker", *args],
+                input=stdin, capture_output=True, text=True, timeout=_DOCKER_TIMEOUT,
+            )
+        except FileNotFoundError as exc:
+            raise EgressError(
+                "docker not found: start the sandbox (see docker/) or use --dry-run"
+            ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise EgressError(f"docker {args[0]} timed out") from exc
+        if proc.returncode != 0:
+            raise EgressError(
+                f"docker {args[0]} failed: {proc.stderr.strip()} "
+                "(is the sandbox up? see docker/docker-compose.yml)"
+            )
+        return proc.stdout
