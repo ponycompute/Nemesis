@@ -149,6 +149,31 @@ def tools(
     console.print(table)
 
 
+mcp_app = typer.Typer(help="Run Nemesis as an MCP server for MCP clients.")
+app.add_typer(mcp_app, name="mcp")
+
+
+@mcp_app.command("serve")
+def mcp_serve(
+    roe: str = typer.Option(..., help="Path to the RoE YAML file (required)."),
+    profile: Profile = typer.Option(Profile.ECO, help="Model profile."),
+    catalog: str = typer.Option(None, help="Path to a custom tool catalog (YAML)."),
+):
+    """Serve Nemesis over MCP (stdio). All tools stay scope/intensity gated."""
+    from .mcp_server import MCPConfigError, NemesisContext, build_server
+
+    r = _load_roe(roe)  # validate the RoE up front with a clear error
+    console.print(Panel(r.summary(), title="Rules of Engagement"))
+    try:
+        ctx = NemesisContext.load(roe_path=roe, profile=profile, catalog_path=catalog)
+        server = build_server(ctx)
+    except MCPConfigError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(2) from exc
+    console.print("[cyan]Nemesis MCP server running (stdio). Ctrl-C to stop.[/cyan]")
+    server.run()
+
+
 @app.command("version")
 def version():
     from . import __version__

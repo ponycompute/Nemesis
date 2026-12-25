@@ -163,6 +163,24 @@ equivalent `langgraph.StateGraph` (same nodes, same RoE gate) for operators who
 want streaming, checkpointing, and resumable engagements. Both share identical
 agents and state.
 
+## MCP interface
+
+`mcp_server.py` exposes Nemesis over the Model Context Protocol so other agents
+(Claude Code, Codex, …) can drive it. The design rule is that **MCP is not a gap
+in the gates**: the tool logic lives in plain `op_*` functions, and `op_run`
+builds the same `Engine` used by the CLI, so every action passes the RoE scope
+gate, the intensity gate, the sandbox, and the step cap identically.
+
+- `NemesisContext.load()` requires an operator-approved RoE (`NEMESIS_ROE` /
+  `--roe`); the server will not start without one.
+- Exposed tools: `nemesis_show_roe`, `nemesis_scope_check`, `nemesis_list_tools`
+  (all read-only) and `nemesis_run` (gated; **defaults to dry-run**). There is
+  deliberately **no arbitrary-command tool** — that would bypass the
+  target-extraction scope check.
+- `op_*` functions are unit-tested offline without the `mcp` package;
+  `build_server()` is a thin wrapper that registers them (supports the `mcp`
+  SDK's `MCPServer`, and `FastMCP` on older `mcp`).
+
 ## Extending Nemesis
 
 - **Add a tool:** register a `Tool` in `tools.registry` (or load a YAML catalog).
@@ -182,8 +200,9 @@ agents and state.
 - **Reproducible audit report & attack-timeline replay** — the per-tool,
   per-timestamp audit records are now in place as the foundation; a dedicated
   replay/report exporter is the next step.
-- **Attack-chain graph** (Neo4j) to persist and visualize how findings connect.
 - **MCP server** so other agents/IDEs can drive Nemesis within the same RoE.
+  _(shipped — `nemesis mcp serve`, see **MCP interface** above.)_
+- **Attack-chain graph** (Neo4j) to persist and visualize how findings connect.
 - **Blue/verify loop** — feed findings to a defensive check that confirms a fix.
 
 ## Non-goals
