@@ -8,4 +8,6 @@ FROM alpine:3.22
 RUN apk add --no-cache nftables
 COPY docker/egress-deny.nft /etc/nemesis/deny.nft
 
-CMD ["sh", "-c", "nft -f /etc/nemesis/deny.nft && exec sleep infinity"]
+# The sandbox shares this resolv.conf. Emptying it makes tools skip DNS at once;
+# with a blocked nameserver listed, nmap retries reverse lookups for minutes.
+CMD ["sh", "-c", ": > /etc/resolv.conf && nft -f /etc/nemesis/deny.nft && exec sleep infinity"]

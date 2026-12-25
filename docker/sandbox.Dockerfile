@@ -19,6 +19,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Kali starts nmap in privileged mode, which needs raw sockets that the sandbox
+# does not have. This wrapper comes first in PATH and selects TCP connect scans.
+RUN printf '#!/bin/sh\nexec /usr/lib/nmap/nmap --unprivileged "$@"\n' > /usr/local/bin/nmap \
+    && chmod 755 /usr/local/bin/nmap
+
 # Non-root by default (Kali already has an "operator" group, so avoid that name).
 RUN useradd -m -s /bin/bash nemesis
 USER nemesis
