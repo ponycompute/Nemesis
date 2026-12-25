@@ -32,14 +32,21 @@ scope at every layer.
 - **Default-deny.** `is_target_in_scope` returns `True` only when a target
   explicitly matches an `in_scope` entry and matches no `out_of_scope` entry.
 - **Exclusions win.** `out_of_scope` is checked first.
-- **Match semantics.** CIDRs/IPs match by network membership; hostnames and URLs
-  match by glob (the host is also extracted from a URL and matched).
+- **Match semantics.** A CIDR target must fit entirely inside an in-scope network
+  and must not overlap an excluded one. Hostnames match by glob, and a URL is
+  always judged by its host.
 - **Immutable.** The dataclass is frozen for the duration of an engagement.
 
-Every command flows through `Sandbox.check()` → `extract_targets()` →
-`is_target_in_scope()`. If no target can be confidently identified, the command
-is refused (there is no "run anyway" path). This means an agent cannot act on a
-system the operator did not authorize, even if a model proposes it.
+Every command flows through `Sandbox.check()`, which reads the same argument list
+that is executed (there is no shell). Every argument counts as a target unless it
+is a plain flag or the value of an option listed in `VALUE_OPTIONS`
+(`tools/sandbox.py`). Anything the gate cannot interpret is refused, and there is
+no "run anyway" path. A custom tool whose options take plain values needs an
+entry in that table.
+
+The gate checks what a command names, not where its packets go. HTTP redirects,
+DNS answers, and a hostname that resolves to an excluded IP are outside its view,
+so restrict the sandbox's network egress to the approved scope as well.
 
 ## Agents
 
@@ -81,7 +88,7 @@ Model planning is kept safe by construction:
 
 ## Execution model
 
-- Commands run via `docker exec` into the `nemesis-sandbox` container defined in
+- Commands run via `docker exec`, without a shell, into the `nemesis-sandbox` container defined in
   `docker/docker-compose.yml`, on an isolated bridge network.
 - The container is disposable and runs as a non-root user.
 - `--dry-run` short-circuits execution: commands are validated, logged, and

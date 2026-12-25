@@ -40,3 +40,14 @@ def test_all_commands_in_dry_run_are_logged_not_executed():
     state = make_engine().run("obj")
     assert state["commands"], "expected at least one command record"
     assert all(not c.executed for c in state["commands"])  # dry-run
+
+
+def test_recon_scans_a_range_without_its_excluded_address():
+    roe = RulesOfEngagement.from_dict(
+        dict(engagement="t", operator="op", in_scope=("203.0.113.0/24",),
+             out_of_scope=("203.0.113.1",))
+    )
+    state = Engine(roe, load_settings(dry_run=True)).run("assess")
+    record = state["commands"][0]
+    assert record.allowed, record.reason
+    assert "203.0.113.0/24" not in record.command

@@ -1,3 +1,5 @@
+import ipaddress
+
 import pytest
 
 from nemesis.roe import RulesOfEngagement, ScopeError
@@ -47,3 +49,39 @@ def test_assert_target_raises():
 def test_missing_required_fields():
     with pytest.raises(ScopeError):
         RulesOfEngagement.from_dict({"engagement": "x"})
+
+
+def test_cidr_target_must_fit_inside_scope():
+    r = make_roe(out_of_scope=())
+    assert r.is_target_in_scope("203.0.113.0/24")
+    assert r.is_target_in_scope("203.0.113.64/26")
+    assert not r.is_target_in_scope("203.0.112.0/23")
+    assert not r.is_target_in_scope("0.0.0.0/0")
+
+
+def test_cidr_target_overlapping_an_exclusion_is_refused():
+    r = make_roe()
+    assert not r.is_target_in_scope("203.0.113.0/24")
+    assert r.is_target_in_scope("203.0.113.128/25")
+
+
+def test_cidr_target_refused_when_exclusion_is_an_address_glob():
+    r = make_roe(out_of_scope=("203.0.113.1?",))
+    assert not r.is_target_in_scope("203.0.113.0/24")
+
+
+def test_testable_targets_carves_out_exclusions():
+    r = make_roe()
+    parts = r.testable_targets("203.0.113.0/24")
+    assert parts and all(r.is_target_in_scope(p) for p in parts)
+    assert sum(ipaddress.ip_network(p).num_addresses for p in parts) == 255
+    assert r.testable_targets("www.example.com") == ["www.example.com"]
+    assert make_roe(out_of_scope=("203.0.0.0/16",)).testable_targets("203.0.113.0/24") == []
+
+
+def test_url_and_port_patterns_still_require_the_host_to_match():
+    r = make_roe(in_scope=("https://app.example.com/*", "api.example.com:8443"))
+    assert r.is_target_in_scope("https://app.example.com/login")
+    assert not r.is_target_in_scope("https://evil.test/https://app.example.com/")
+    assert r.is_target_in_scope("https://api.example.com:8443")
+    assert not r.is_target_in_scope("api.example.com:22")
