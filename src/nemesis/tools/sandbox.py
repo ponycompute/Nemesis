@@ -8,9 +8,16 @@ This module is the only place that shells out, and every call is:
 2. **Audited** — recorded as a :class:`~nemesis.state.CommandRecord`.
 3. **Gated by dry-run** — in dry-run mode the command is logged, never executed.
 
-The target-extraction here is intentionally conservative: if the framework
-cannot confidently identify the target of a command, it treats the command as
-out of scope and refuses it. Operators can extend the parser for their tooling.
+Commands run as an argument list, never through a shell, so ``&&``, ``|`` or
+``$(...)`` have no special meaning. The gate reads the same argument list that is
+executed, and treats **every** argument as a target unless it is a plain flag or
+the value of an option listed in :data:`VALUE_OPTIONS`. An argument it does not
+understand is therefore refused, not ignored. Operators extend that table for
+their own tooling.
+
+This checks what a command names, not where its packets go. Redirects and DNS
+can still lead a tool elsewhere, which only an egress policy outside the
+container can stop.
 """
 
 from __future__ import annotations
@@ -21,16 +28,85 @@ import subprocess
 from dataclasses import dataclass
 
 from ..config import Settings
-from ..roe import RulesOfEngagement, ScopeError
+from ..roe import RulesOfEngagement, ScopeError, Target
 
-# Hostnames / IPs that look like a target inside a command string.
-_HOST_RE = re.compile(
-    r"\b((?:\d{1,3}\.){3}\d{1,3}|(?:[a-z0-9-]+\.)+[a-z]{2,})\b",
-    re.IGNORECASE,
-)
+# Options, per program, whose value is never a network target. Do not list
+# options that take a host, URL, proxy, request header or file of targets.
+VALUE_OPTIONS: dict[str, frozenset[str]] = {
+    "nmap": frozenset({
+        "-p", "--top-ports", "--script", "--script-timeout", "--host-timeout",
+        "--max-rate", "--min-rate", "--max-retries", "--scan-delay",
+        "-oN", "-oX", "-oG", "-oA",
+    }),
+    "ffuf": frozenset({
+        "-w", "-t", "-p", "-rate", "-timeout", "-maxtime", "-e", "-o", "-of",
+        "-mc", "-ms", "-fc", "-fs", "-fw", "-fl",
+    }),
+    "nikto": frozenset({
+        "-p", "-port", "-Tuning", "-timeout", "-maxtime", "-Pause",
+        "-o", "-output", "-Format",
+    }),
+    "whatweb": frozenset({"-a", "--aggression", "--log-json", "--log-brief"}),
+    "sslscan": frozenset({"--xml", "--timeout", "--sleep"}),
+    "curl": frozenset({
+        "-X", "--request", "-o", "--output", "-m", "--max-time",
+        "--connect-timeout", "-A", "--user-agent",
+    }),
+}
 
-# Flag values that are not targets (ports, wordlists, output files, etc.).
-_NON_TARGET_PREFIXES = ("-", "/", "~")
+# Options that pull targets or further options from elsewhere, including when
+# the value is attached ("-iLfile").
+_INDIRECT_OPTIONS: dict[str, tuple[str, ...]] = {
+    "nmap": ("-iL", "-iR"),
+    "curl": ("-K",),
+}
+
+# Programs that run other commands: their arguments cannot be checked as targets.
+_WRAPPERS = frozenset({
+    "sh", "bash", "dash", "zsh", "busybox", "env", "xargs", "sudo", "nohup",
+    "timeout", "python", "python3", "perl", "ruby",
+})
+
+
+class _Unverifiable(Exception):
+    """A command whose targets cannot be determined with confidence."""
+
+
+def _parse_targets(command: str) -> tuple[list[str], list[str]]:
+    """Return ``(argv, targets)`` or raise :class:`_Unverifiable`."""
+    try:
+        argv = shlex.split(command)
+    except ValueError as exc:
+        raise _Unverifiable(f"cannot parse command: {exc}") from exc
+    if not argv:
+        return [], []
+
+    program = argv[0].rsplit("/", 1)[-1]
+    if argv[0].startswith("-") or program in _WRAPPERS:
+        raise _Unverifiable(f"cannot verify what {argv[0]!r} would act on")
+    value_options = VALUE_OPTIONS.get(program, frozenset())
+    indirect = _INDIRECT_OPTIONS.get(program, ())
+
+    targets: list[str] = []
+    args = iter(argv[1:])
+    for arg in args:
+        if not arg.startswith("-"):
+            targets.append(arg)
+            continue
+        if arg == "--":
+            continue
+        if arg == "-" or arg.startswith(indirect):
+            raise _Unverifiable(f"option {arg!r} takes targets from elsewhere")
+        name, has_value, value = arg.partition("=")
+        if name in value_options:
+            if not has_value:
+                next(args, None)
+        elif has_value:
+            targets.append(value)
+        elif re.search(r"[.:/@]", arg):
+            # A short option with an attached host or path, such as "-hother.test".
+            raise _Unverifiable(f"cannot verify option {arg!r}")
+    return argv, list(dict.fromkeys(targets))
 
 
 @dataclass
@@ -56,34 +132,28 @@ class Sandbox:
 
     @staticmethod
     def extract_targets(command: str) -> list[str]:
-        """Best-effort list of hosts/IPs a command appears to act on."""
+        """Arguments the gate treats as targets (empty if it cannot tell)."""
         try:
-            tokens = shlex.split(command)
-        except ValueError:
-            tokens = command.split()
-        targets: list[str] = []
-        for tok in tokens:
-            if tok.startswith(_NON_TARGET_PREFIXES):
-                continue
-            for m in _HOST_RE.finditer(tok):
-                targets.append(m.group(1).lower())
-        # de-duplicate, keep order
-        seen: set[str] = set()
-        out = []
-        for t in targets:
-            if t not in seen:
-                seen.add(t)
-                out.append(t)
-        return out
+            return _parse_targets(command)[1]
+        except _Unverifiable:
+            return []
 
     # --- the gate --------------------------------------------------------
 
     def check(self, command: str) -> tuple[bool, str]:
         """Return ``(allowed, reason)`` without executing anything."""
-        targets = self.extract_targets(command)
+        try:
+            _, targets = _parse_targets(command)
+        except _Unverifiable as exc:
+            return False, f"{exc} (default-deny)"
         if not targets:
             return False, "no identifiable target in command (default-deny)"
         for t in targets:
+            parsed = Target.parse(t)
+            if parsed is None:
+                return False, f"argument {t!r} is not a verifiable target (default-deny)"
+            if parsed.host and "fuzz" in parsed.host:
+                return False, f"target {t!r} has a generated hostname (default-deny)"
             if not self.roe.is_target_in_scope(t):
                 return False, f"target {t!r} is out of scope"
         return True, "in scope"
@@ -105,7 +175,7 @@ class Sandbox:
 
         docker_cmd = [
             "docker", "exec", self.settings.sandbox_container,
-            "bash", "-lc", command,
+            *shlex.split(command),
         ]
         try:
             proc = subprocess.run(

@@ -27,7 +27,13 @@ class ReconAgent(Agent):
     def act(self, state: EngagementState) -> dict:
         # Pick a concrete in-scope target to enumerate. Wildcard patterns cannot
         # be scanned directly, so prefer a concrete host or CIDR/IP.
-        concrete = [t for t in self.roe.in_scope if "*" not in t and "?" not in t]
+        # Excluded addresses are carved out of ranges here, because the sandbox
+        # refuses a range that overlaps an exclusion.
+        concrete = [
+            " ".join(parts)
+            for t in self.roe.in_scope
+            if "*" not in t and "?" not in t and (parts := self.roe.testable_targets(t))
+        ]
         if not concrete:
             msg = (
                 "Scope contains only wildcard patterns; no concrete host or CIDR "
