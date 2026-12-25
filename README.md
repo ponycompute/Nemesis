@@ -126,6 +126,43 @@ Every command in the report's **attack timeline** and audit log is tagged with
 the tool and its intensity, so an engagement is reproducible: you can see which
 tool ran, when, and how intrusive it was.
 
+## MCP server (drive Nemesis from Claude Code / Codex)
+
+Nemesis can run as an [MCP](https://modelcontextprotocol.io) server so other
+agents can invoke it directly — **without any of the safety gates being
+bypassed**. Every MCP tool routes through the same `Engine`, so the RoE scope
+gate, the intensity gate, the sandbox, and the step cap all still apply.
+
+```bash
+pip install -e ".[mcp]"
+nemesis mcp serve --roe roe.yaml      # serves over stdio
+```
+
+The server **refuses to start without an operator-approved RoE** (`--roe` or
+`NEMESIS_ROE`), and exposes only high-level, gated tools — there is deliberately
+**no "run arbitrary command" tool** that could sidestep the scope check:
+
+| MCP tool | What it does |
+|----------|--------------|
+| `nemesis_show_roe` | Show the approved engagement scope (read-only). |
+| `nemesis_scope_check` | Check whether a host/IP/URL is in scope (read-only). |
+| `nemesis_list_tools` | List catalog tools permitted under the RoE, with intensity grades. |
+| `nemesis_run` | Run a scope-gated engagement. **Defaults to dry-run**; pass `dry_run=false` to execute (still fully gated and sandboxed). |
+
+Point an MCP client at it, e.g. for Claude Code (`~/.claude.json` or
+`.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "nemesis": {
+      "command": "nemesis",
+      "args": ["mcp", "serve", "--roe", "/abs/path/to/roe.yaml"]
+    }
+  }
+}
+```
+
 ## Rules of Engagement (`roe.yaml`)
 
 ```yaml
@@ -172,8 +209,9 @@ the built images).
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#roadmap). Model-driven
 planning has an initial version (`nemesis run … --planner model`: an LLM picks
 the next phase and may finish early, bounded by the RoE gate and step cap).
-Near-term: a richer per-tool planning loop, a tool catalog loaded from YAML, a
-Neo4j attack-chain graph, and an MCP server so other agents can drive Nemesis.
+The MCP server (`nemesis mcp serve`) lets other agents drive Nemesis with all
+gates enforced. Near-term: a richer per-tool planning loop, a reproducible
+audit-report/timeline exporter, and a Neo4j attack-chain graph.
 
 ## License
 

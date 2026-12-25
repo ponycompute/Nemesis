@@ -32,9 +32,13 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "ruff>=0.4.0",
 ]
+mcp = [
+    "mcp>=1.2.0",
+]
 
 [project.scripts]
 nemesis = "nemesis.cli:app"
+nemesis-mcp = "nemesis.mcp_server:main"
 
 [project.urls]
 Homepage = "https://github.com/ponycompute/Nemesis"
