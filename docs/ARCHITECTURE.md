@@ -20,6 +20,7 @@ scope at every layer.
 | `nemesis.state` | The `EngagementState` threaded through the graph: findings, command audit log, context. |
 | `nemesis.llm` | Provider-agnostic model calls via LiteLLM; `EchoLLM` for offline/dry-run. |
 | `nemesis.tools.sandbox` | The only place that executes commands; scope-checks + audits every one. |
+| `nemesis.tools.egress` | Limits the sandbox's network to the current command's in-scope addresses. |
 | `nemesis.tools.registry` | The tool catalog: tools with an **intensity grade**, filtered by RoE. |
 | `nemesis.tools.catalog` | Loads the toolset from YAML (bundled default or operator-supplied). |
 | `nemesis.agents.*` | Orchestrator + specialists (recon, exploit, post-exploit, reporter). |
@@ -45,9 +46,38 @@ is a plain flag or the value of an option listed in `VALUE_OPTIONS`
 no "run anyway" path. A custom tool whose options take plain values needs an
 entry in that table.
 
-The gate checks what a command names, not where its packets go. HTTP redirects,
-DNS answers, and a hostname that resolves to an excluded IP are outside its view,
-so restrict the sandbox's network egress to the approved scope as well.
+The gate checks what a command names. Where its packets can go is limited
+separately, by the egress policy.
+
+## Egress policy
+
+The sandbox joins the network namespace of a separate `egress` container, which
+holds an nftables firewall that denies everything by default. The sandbox has no
+capabilities, so it can neither change the rules nor send raw packets around
+them. For each command, `nemesis.tools.egress`:
+
+1. resolves the command's hostnames on the operator's side, and refuses the
+   command if an address is excluded by the RoE;
+2. pins those addresses in the sandbox's `/etc/hosts`, because the sandbox has no
+   DNS access;
+3. opens the firewall for those addresses only, and closes it when the command
+   ends.
+
+A redirect to any other address therefore fails, even to another in-scope host.
+That host needs its own command. If the sandbox is not behind the firewall, or
+the policy cannot be applied, the command does not run.
+
+Things to know:
+
+- **Internal addresses need approval by address.** A hostname that resolves to a
+  private, loopback or link-local address is refused unless an `in_scope` IP or
+  CIDR covers it. Otherwise whoever controls the target's DNS could point Nemesis
+  at the operator's own network.
+- **Scans are unprivileged.** Without raw sockets, nmap uses TCP connect scans.
+  SYN, UDP and OS-detection scans do not work.
+- **Filtering is by IP address.** Another site on the same address, such as
+  behind a shared CDN, is not distinguished.
+- **One engagement per sandbox.** The firewall holds one policy at a time.
 
 ## Agents
 
@@ -118,7 +148,7 @@ timeline replay build on.
 ## Execution model
 
 - Commands run via `docker exec`, without a shell, into the `nemesis-sandbox` container defined in
-  `docker/docker-compose.yml`, on an isolated bridge network.
+  `docker/docker-compose.yml`, behind the per-command egress firewall.
 - The container is disposable and runs as a non-root user.
 - `--dry-run` short-circuits execution: commands are validated, logged, and
   returned as if run, with no side effects. This is also what the test suite and
