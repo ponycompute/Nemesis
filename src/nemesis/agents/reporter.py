@@ -39,11 +39,26 @@ class ReporterAgent(Agent):
 
         executed = sum(1 for c in commands if c.executed)
         blocked = sum(1 for c in commands if not c.allowed)
+
+        def _status(c) -> str:
+            return "RAN" if c.executed else "BLOCKED" if not c.allowed else "DRY"
+
+        def _tool(c) -> str:
+            return f"{c.tool or 'adhoc'} (i{c.intensity})" if c.intensity else (c.tool or "adhoc")
+
         audit = "\n".join(
-            f"- [{'RAN' if c.executed else 'BLOCKED' if not c.allowed else 'DRY'}] "
-            f"({c.agent}) {c.command}" + (f"  — {c.reason}" if c.reason else "")
+            f"- [{_status(c)}] ({c.agent}) {_tool(c)}: {c.command}"
+            + (f"  — {c.reason}" if c.reason else "")
             for c in commands
         ) or "No commands recorded."
+
+        # Attack timeline — ordered by time, tying each tool use to a moment.
+        # This is the replayable record the audit report is built on.
+        timeline = "\n".join(
+            f"- {c.created_at} · {_status(c)} · {c.agent}/{_tool(c)} → "
+            f"{c.target or '(no target)'}" + (f"  [{c.reason}]" if c.reason else "")
+            for c in sorted(commands, key=lambda x: x.created_at)
+        ) or "No actions recorded."
 
         report = (
             f"# Nemesis Engagement Report\n\n"
@@ -53,8 +68,9 @@ class ReporterAgent(Agent):
             f"**Scope:** {', '.join(self.roe.in_scope)}\n\n"
             f"## Executive summary\n\n{narrative}\n\n"
             f"## Findings\n\n{finding_lines}\n\n"
+            f"## Attack timeline\n\n{timeline}\n\n"
             f"## Command audit log\n\n"
-            f"Commands executed: {executed} · blocked (out of scope): {blocked}\n\n"
+            f"Commands executed: {executed} · blocked: {blocked}\n\n"
             f"{audit}\n"
         )
         return {

@@ -1,16 +1,33 @@
-"""A small registry describing the tools available to agents.
+"""The tool catalog.
 
-The registry is metadata only — it tells an agent which tools exist, what they
-do, and which engagement phase they belong to. Execution still flows through the
-:class:`~nemesis.tools.sandbox.Sandbox`, so the RoE gate is never bypassed.
+The registry is metadata describing the tools available to agents: what each
+one does, which engagement phase it belongs to, and — new in this version — its
+**intensity grade**. Execution still flows through the
+:class:`~nemesis.tools.sandbox.Sandbox`, so the RoE scope gate is never
+bypassed; intensity adds a second, independent limit.
 
-Operators extend Nemesis by registering tools here (or loading a YAML catalog);
-no agent code needs to change.
+Tools are normally loaded from a YAML catalog (see ``tools.catalog``), so
+operators can curate the toolset for an engagement without touching code.
+
+Intensity scale (aligned with ``RulesOfEngagement.max_intrusiveness``):
+
+    1  passive / light recon — discovery, port & service scans, fingerprinting
+    2  active recon — path/content enumeration, brute-forced discovery
+    3  vulnerability validation — active checks against a service
+    4  exploitation — attempts that interact with a vulnerability
+    5  high-impact — aggressive actions an engagement rarely authorizes
+
+A tool runs only when BOTH hold: its intensity is within the RoE's
+``max_intrusiveness`` AND (if it is flagged ``requires_exploitation``) the RoE
+sets ``allow_exploitation``. This double-lock is deliberate.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+MIN_INTENSITY = 1
+MAX_INTENSITY = 5
 
 
 @dataclass(frozen=True)
@@ -20,7 +37,15 @@ class Tool:
     summary: str
     # A command template with ``{target}`` and optional ``{opts}`` placeholders.
     template: str
-    requires_exploitation: bool = False  # true for anything active/intrusive
+    intensity: int = 1      # 1 (light) .. 5 (high-impact); see module docstring
+    requires_exploitation: bool = False  # true for anything that acts on a vuln
+
+    def __post_init__(self) -> None:
+        if not (MIN_INTENSITY <= self.intensity <= MAX_INTENSITY):
+            raise ValueError(
+                f"tool {self.name!r}: intensity {self.intensity} out of range "
+                f"[{MIN_INTENSITY}, {MAX_INTENSITY}]"
+            )
 
 
 class ToolRegistry:
@@ -33,41 +58,42 @@ class ToolRegistry:
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
-    def for_phase(self, phase: str) -> list[Tool]:
-        return [t for t in self._tools.values() if t.phase == phase]
+    def all(self) -> list[Tool]:
+        return sorted(self._tools.values(), key=lambda x: (x.intensity, x.phase, x.name))
 
-    def catalog(self, allow_exploitation: bool) -> str:
-        """Human/LLM-readable list of usable tools for the current RoE."""
-        lines = []
-        for t in sorted(self._tools.values(), key=lambda x: (x.phase, x.name)):
-            if t.requires_exploitation and not allow_exploitation:
-                continue
-            lines.append(f"- {t.name} [{t.phase}]: {t.summary}")
+    def for_phase(self, phase: str) -> list[Tool]:
+        return [t for t in self.all() if t.phase == phase]
+
+    # --- RoE-aware selection ---------------------------------------------
+
+    @staticmethod
+    def permits(tool: Tool, max_intensity: int, allow_exploitation: bool) -> tuple[bool, str]:
+        """Return ``(allowed, reason)`` for a tool under the given RoE limits."""
+        if tool.intensity > max_intensity:
+            return False, (
+                f"tool intensity {tool.intensity} exceeds RoE max_intrusiveness "
+                f"{max_intensity}"
+            )
+        if tool.requires_exploitation and not allow_exploitation:
+            return False, "tool requires exploitation, not authorized by RoE"
+        return True, "permitted"
+
+    def available(self, max_intensity: int, allow_exploitation: bool) -> list[Tool]:
+        return [t for t in self.all()
+                if self.permits(t, max_intensity, allow_exploitation)[0]]
+
+    def catalog(self, allow_exploitation: bool, max_intensity: int = MAX_INTENSITY) -> str:
+        """Human/LLM-readable list of tools usable under the current RoE."""
+        lines = [
+            f"- {t.name} [{t.phase}, intensity {t.intensity}]: {t.summary}"
+            for t in self.available(max_intensity, allow_exploitation)
+        ]
         return "\n".join(lines) or "(no tools available under current RoE)"
 
 
 def default_registry() -> ToolRegistry:
-    """A conservative starter catalog of standard, widely-used utilities.
+    """Load the bundled YAML catalog of standard, widely-used utilities."""
+    # Imported here to avoid a circular import at module load.
+    from .catalog import load_default_catalog
 
-    These are ordinary network/security utilities; actual execution is still
-    scope-gated and sandboxed. Intrusive entries are flagged so they are hidden
-    unless the RoE explicitly permits exploitation.
-    """
-    reg = ToolRegistry()
-    for t in [
-        Tool("port_scan", "recon", "TCP port/service discovery", "nmap -sV -Pn {target}"),
-        Tool("host_discovery", "recon", "Ping/ARP sweep of a subnet", "nmap -sn {target}"),
-        Tool("http_fingerprint", "recon", "Identify web server/tech", "whatweb {target}"),
-        Tool("dir_enum", "recon", "Enumerate web paths", "ffuf -u http://{target}/FUZZ -w {opts}"),
-        Tool("tls_check", "recon", "Inspect TLS configuration", "sslscan {target}"),
-        Tool(
-            "vuln_scan", "exploit", "Run vulnerability checks against a service",
-            "nmap --script vuln {target}", requires_exploitation=True,
-        ),
-        Tool(
-            "web_scan", "exploit", "Scan a web app for known issues",
-            "nikto -h {target}", requires_exploitation=True,
-        ),
-    ]:
-        reg.register(t)
-    return reg
+    return load_default_catalog()

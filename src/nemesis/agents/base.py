@@ -16,7 +16,7 @@ from ..config import Settings
 from ..llm import make_llm
 from ..roe import RulesOfEngagement, ScopeError
 from ..state import CommandRecord, EngagementState, Finding
-from ..tools.registry import ToolRegistry
+from ..tools.registry import Tool, ToolRegistry
 from ..tools.sandbox import Sandbox
 
 
@@ -47,28 +47,56 @@ class Agent:
             f"Objective: {state.get('objective', '')}\n"
             f"Approved scope: {', '.join(self.roe.in_scope)}\n"
             f"Exploitation allowed: {self.roe.allow_exploitation}\n"
-            f"Available tools:\n{self.registry.catalog(self.roe.allow_exploitation)}\n"
+            f"Available tools:\n"
+            f"{self.registry.catalog(self.roe.allow_exploitation, self.roe.max_intrusiveness)}\n"
             f"Recent findings:\n{recent or '(none yet)'}"
         )
 
-    def run_command(self, state: EngagementState, command: str) -> CommandRecord:
-        """Execute a command through the sandbox, recording the outcome."""
+    def run_command(
+        self, state: EngagementState, command: str, tool: Tool | None = None
+    ) -> CommandRecord:
+        """Execute a command through the sandbox, recording the outcome.
+
+        Two independent gates must pass: the tool's **intensity** must be within
+        the RoE's ``max_intrusiveness`` (and its exploitation flag authorized),
+        and the command's **target** must be in scope (enforced by the sandbox).
+        Either way the attempt is recorded, tagged with the tool and intensity.
+        """
+        tool_name = tool.name if tool else None
+        intensity = tool.intensity if tool else None
+
+        # Gate 1: intensity / exploitation (only when the command came from a tool).
+        if tool is not None:
+            ok, why = self.registry.permits(
+                tool, self.roe.max_intrusiveness, self.roe.allow_exploitation
+            )
+            if not ok:
+                return CommandRecord(
+                    agent=self.role, target=",".join(Sandbox.extract_targets(command)),
+                    command=command, allowed=False, executed=False,
+                    tool=tool_name, intensity=intensity, reason=why,
+                )
+
+        # Gate 2: scope (sandbox).
         allowed, reason = self.sandbox.check(command)
         if not allowed:
             return CommandRecord(
                 agent=self.role, target=",".join(Sandbox.extract_targets(command)),
-                command=command, allowed=False, executed=False, reason=reason,
+                command=command, allowed=False, executed=False,
+                tool=tool_name, intensity=intensity, reason=reason,
             )
         try:
             result = self.sandbox.run(command)
         except ScopeError as exc:
             return CommandRecord(
                 agent=self.role, target="", command=command,
-                allowed=False, executed=False, reason=str(exc),
+                allowed=False, executed=False,
+                tool=tool_name, intensity=intensity, reason=str(exc),
             )
         return CommandRecord(
             agent=self.role, target=",".join(Sandbox.extract_targets(command)),
             command=command, allowed=True, executed=not self.settings.dry_run,
+            tool=tool_name, intensity=intensity,
             exit_code=result.exit_code, output=result.output[:4000],
         )
 
