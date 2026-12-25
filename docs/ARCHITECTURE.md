@@ -20,7 +20,8 @@ scope at every layer.
 | `nemesis.state` | The `EngagementState` threaded through the graph: findings, command audit log, context. |
 | `nemesis.llm` | Provider-agnostic model calls via LiteLLM; `EchoLLM` for offline/dry-run. |
 | `nemesis.tools.sandbox` | The only place that executes commands; scope-checks + audits every one. |
-| `nemesis.tools.registry` | Metadata catalog of available tools, filtered by RoE. |
+| `nemesis.tools.registry` | The tool catalog: tools with an **intensity grade**, filtered by RoE. |
+| `nemesis.tools.catalog` | Loads the toolset from YAML (bundled default or operator-supplied). |
 | `nemesis.agents.*` | Orchestrator + specialists (recon, exploit, post-exploit, reporter). |
 | `nemesis.graph` | `Engine` (dependency-light driver) and `build_graph` (LangGraph). |
 | `nemesis.cli` | Operator entry point with the scope-confirmation gate. |
@@ -79,6 +80,34 @@ Model planning is kept safe by construction:
   choice, so a misbehaving model can neither route out of bounds nor stall.
 - The orchestrator's **step cap** applies regardless of planner.
 
+## Tool catalog & intensity
+
+Tools live in a YAML **catalog** (`tools/catalog.yaml`, or a file passed via
+`--catalog` / `NEMESIS_CATALOG_PATH`), so an engagement can curate its toolset
+without code changes. Each entry has a `name`, `phase`, a one-line `summary`, a
+command `template`, an **intensity** (1–5), and a `requires_exploitation` flag.
+
+Intensity is a second, independent limit alongside scope. A tool runs only when
+**both** hold:
+
+- its `intensity` ≤ the RoE's `max_intrusiveness`, **and**
+- if `requires_exploitation`, the RoE sets `allow_exploitation`.
+
+`Agent.run_command` enforces this (gate 1) before the sandbox enforces scope
+(gate 2). Neither gate replaces the other; the sandbox stays the single place
+that executes, and the RoE scope check is unchanged.
+
+Scale: `1` light recon · `2` active recon · `3` vulnerability validation ·
+`4` exploitation · `5` high-impact. Inspect it with `nemesis tools [--roe …]`.
+
+## Audit trail & attack timeline
+
+Every `CommandRecord` now carries the `tool` and its `intensity`, so the audit
+log answers *which tool was used, when, and how intrusive it was*. The reporter
+emits an **attack timeline** (actions ordered by timestamp) in addition to the
+audit log. This is the replayable record that reproducible audit reports and
+timeline replay build on.
+
 ## Execution model
 
 - Commands run via `docker exec` into the `nemesis-sandbox` container defined in
@@ -111,8 +140,11 @@ agents and state.
 - **Model-driven planner.** _(initial version shipped — `--planner model`)_ A
   richer loop could let the planner choose individual tools/targets iteratively,
   still bounded by the RoE gate and step cap.
-- **YAML tool catalog** with per-tool intrusiveness levels mapped to
-  `max_intrusiveness`.
+- **YAML tool catalog** with per-tool intensity mapped to `max_intrusiveness`.
+  _(shipped — `tools/catalog.yaml`, `--catalog`, `nemesis tools`.)_
+- **Reproducible audit report & attack-timeline replay** — the per-tool,
+  per-timestamp audit records are now in place as the foundation; a dedicated
+  replay/report exporter is the next step.
 - **Attack-chain graph** (Neo4j) to persist and visualize how findings connect.
 - **MCP server** so other agents/IDEs can drive Nemesis within the same RoE.
 - **Blue/verify loop** — feed findings to a defensive check that confirms a fix.

@@ -106,6 +106,23 @@ cp .env.example .env            # add your model provider key(s)
    # → writes report.md
    ```
 
+## Tool catalog & intensity
+
+The agents' toolset is a YAML **catalog** (`src/nemesis/tools/catalog.yaml`, or
+your own via `--catalog` / `NEMESIS_CATALOG_PATH`). Each tool has an **intensity
+grade** (1 light recon → 5 high-impact). A tool runs only when its intensity is
+within the RoE's `max_intrusiveness` **and**, if it acts on a vulnerability,
+`allow_exploitation` is set — a deliberate double-lock on top of the scope gate.
+
+```bash
+nemesis tools                      # list the catalog with intensity grades
+nemesis tools --roe roe.yaml       # show only what this RoE permits
+```
+
+Every command in the report's **attack timeline** and audit log is tagged with
+the tool and its intensity, so an engagement is reproducible: you can see which
+tool ran, when, and how intrusive it was.
+
 ## Rules of Engagement (`roe.yaml`)
 
 ```yaml

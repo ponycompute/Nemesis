@@ -42,7 +42,7 @@ class ReconAgent(Agent):
         target = concrete[0]
         tool = self.registry.get("port_scan")
         command = tool.template.format(target=target)
-        record = self.run_command(state, command)
+        record = self.run_command(state, command, tool=tool)
 
         guidance = self.llm.complete(
             self.system_prompt(),

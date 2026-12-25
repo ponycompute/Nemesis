@@ -23,7 +23,17 @@ from .agents import (
 from .config import Settings
 from .roe import RulesOfEngagement
 from .state import EngagementState
+from .tools.catalog import load_catalog
 from .tools.registry import ToolRegistry, default_registry
+
+
+def _resolve_registry(settings: Settings, registry: ToolRegistry | None) -> ToolRegistry:
+    """Pick the tool catalog: explicit > settings.catalog_path > bundled default."""
+    if registry is not None:
+        return registry
+    if settings.catalog_path:
+        return load_catalog(settings.catalog_path)
+    return default_registry()
 
 
 def _make_agents(roe: RulesOfEngagement, settings: Settings, registry: ToolRegistry) -> dict:
@@ -60,7 +70,7 @@ class Engine:
     ):
         self.roe = roe
         self.settings = settings
-        self.registry = registry or default_registry()
+        self.registry = _resolve_registry(settings, registry)
         self.agents = _make_agents(roe, settings, self.registry)
 
     def run(self, objective: str) -> EngagementState:
@@ -97,7 +107,7 @@ def build_graph(roe: RulesOfEngagement, settings: Settings, registry: ToolRegist
     """Build the equivalent LangGraph ``StateGraph`` (requires ``langgraph``)."""
     from langgraph.graph import END, StateGraph
 
-    registry = registry or default_registry()
+    registry = _resolve_registry(settings, registry)
     agents = _make_agents(roe, settings, registry)
     graph = StateGraph(EngagementState)
 

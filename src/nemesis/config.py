@@ -52,6 +52,9 @@ class Settings(BaseSettings):
 
     profile: Profile = Profile.ECO
 
+    # Tool catalog (YAML). None => the catalog bundled with the package.
+    catalog_path: str | None = None
+
     # Execution
     sandbox_container: str = "nemesis-sandbox"
     sandbox_image: str = "nemesis/sandbox:latest"

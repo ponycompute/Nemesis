@@ -15,10 +15,12 @@ import pathlib
 import typer
 from rich.console import Console
 from rich.panel import Panel
+from rich.table import Table
 
 from .config import Profile, load_settings
 from .graph import Engine
 from .roe import RulesOfEngagement, ScopeError
+from .tools.catalog import CatalogError, load_catalog, load_default_catalog
 
 app = typer.Typer(add_completion=False, help="Nemesis — authorized red-team agent framework.")
 scope_app = typer.Typer(help="Inspect and validate the engagement scope.")
@@ -64,6 +66,9 @@ def run(
     planner: str = typer.Option(
         "sequential", help="Routing strategy: 'sequential' or 'model' (LLM-driven)."
     ),
+    catalog: str = typer.Option(
+        None, help="Path to a custom tool catalog (YAML). Defaults to the bundled one."
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Validate and log; never execute."),
     yes: bool = typer.Option(False, "--yes", help="Skip the interactive scope confirmation."),
     out: str = typer.Option("report.md", help="Where to write the engagement report."),
@@ -84,7 +89,15 @@ def run(
     if planner not in ("sequential", "model"):
         console.print(f"[red]Invalid --planner:[/red] {planner} (use 'sequential' or 'model')")
         raise typer.Exit(2)
-    settings = load_settings(profile=profile, dry_run=dry_run, planner=planner)
+    if catalog:
+        try:  # validate early so a bad catalog fails before the run starts
+            load_catalog(catalog)
+        except CatalogError as exc:
+            console.print(f"[red]Invalid catalog:[/red] {exc}")
+            raise typer.Exit(2) from exc
+    settings = load_settings(
+        profile=profile, dry_run=dry_run, planner=planner, catalog_path=catalog
+    )
     if dry_run:
         console.print("[cyan]Dry-run: commands will be logged, not executed.[/cyan]")
 
@@ -98,6 +111,42 @@ def run(
     cmds = state.get("commands", [])
     blocked = [c for c in cmds if not c.allowed]
     console.print(f"Commands: {len(cmds)} total, {len(blocked)} blocked (out of scope).")
+
+
+@app.command("tools")
+def tools(
+    catalog: str = typer.Option(None, help="Path to a tool catalog (YAML); default is bundled."),
+    roe: str = typer.Option(
+        None, help="Optional RoE file: show only tools permitted under it."
+    ),
+):
+    """List the tool catalog with intensity grades."""
+    try:
+        reg = load_catalog(catalog) if catalog else load_default_catalog()
+    except CatalogError as exc:
+        console.print(f"[red]Invalid catalog:[/red] {exc}")
+        raise typer.Exit(2) from exc
+
+    if roe:
+        r = _load_roe(roe)
+        entries = reg.available(r.max_intrusiveness, r.allow_exploitation)
+        title = f"Tools permitted under RoE (max_intrusiveness={r.max_intrusiveness})"
+    else:
+        entries = reg.all()
+        title = "Tool catalog (all)"
+
+    table = Table(title=title)
+    table.add_column("Tool")
+    table.add_column("Phase")
+    table.add_column("Intensity", justify="center")
+    table.add_column("Exploit?", justify="center")
+    table.add_column("Summary")
+    for t in entries:
+        table.add_row(
+            t.name, t.phase, str(t.intensity),
+            "yes" if t.requires_exploitation else "no", t.summary,
+        )
+    console.print(table)
 
 
 @app.command("version")

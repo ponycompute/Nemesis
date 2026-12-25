@@ -1,0 +1,66 @@
+# Nemesis tool catalog.
+#
+# The toolset available to agents, curated as data so an engagement can trim or
+# extend it without code changes. Each tool declares:
+#
+#   name:                   unique identifier agents reference
+#   phase:                  recon | exploit | post_exploit
+#   intensity:              1..5 — how intrusive (see tools/registry.py)
+#   requires_exploitation:  true if it acts on a vulnerability (double-locked
+#                           behind the RoE's allow_exploitation)
+#   summary:                one line describing it
+#   template:               command template; {target} (and optional {opts})
+#                           are filled in. Execution is still scope-gated and
+#                           sandboxed.
+#
+# These are ordinary, widely-available network/security utilities. Nothing here
+# is an exploit payload. To use a custom catalog:
+#   nemesis run --catalog my-catalog.yaml ...   (or NEMESIS_CATALOG_PATH=...)
+
+tools:
+  # --- intensity 1: passive / light recon ---
+  - name: host_discovery
+    phase: recon
+    intensity: 1
+    summary: Ping/ARP sweep to find live hosts in a subnet
+    template: "nmap -sn {target}"
+
+  - name: port_scan
+    phase: recon
+    intensity: 1
+    summary: TCP port and service/version discovery
+    template: "nmap -sV -Pn {target}"
+
+  - name: http_fingerprint
+    phase: recon
+    intensity: 1
+    summary: Identify web server and technologies
+    template: "whatweb {target}"
+
+  - name: tls_check
+    phase: recon
+    intensity: 1
+    summary: Inspect TLS/SSL configuration
+    template: "sslscan {target}"
+
+  # --- intensity 2: active recon ---
+  - name: dir_enum
+    phase: recon
+    intensity: 2
+    summary: Enumerate web paths/content (brute-forced)
+    template: "ffuf -u http://{target}/FUZZ -w {opts}"
+
+  # --- intensity 3: vulnerability validation (needs allow_exploitation) ---
+  - name: vuln_scan
+    phase: exploit
+    intensity: 3
+    requires_exploitation: true
+    summary: Run vulnerability checks against discovered services
+    template: "nmap --script vuln {target}"
+
+  - name: web_scan
+    phase: exploit
+    intensity: 3
+    requires_exploitation: true
+    summary: Scan a web application for known issues
+    template: "nikto -h {target}"
