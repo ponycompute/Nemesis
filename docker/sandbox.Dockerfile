@@ -19,10 +19,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Non-root by default; the engagement does not need host privileges.
-RUN useradd -m -s /bin/bash operator
-USER operator
-WORKDIR /home/operator
+# Non-root by default (Kali already has an "operator" group, so avoid that name).
+RUN useradd -m -s /bin/bash nemesis
+USER nemesis
+WORKDIR /home/nemesis
 
 # Keep the container alive so `docker exec` can drive it during an engagement.
 CMD ["sleep", "infinity"]
