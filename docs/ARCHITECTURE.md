@@ -137,12 +137,35 @@ that executes, and the RoE scope check is unchanged.
 Scale: `1` light recon · `2` active recon · `3` vulnerability validation ·
 `4` exploitation · `5` high-impact. Inspect it with `nemesis tools [--roe …]`.
 
+## Evidence and severity
+
+Severity comes from what a tool printed. A command being allowed to run, or a
+model's reading of its output, never raises it. `tools/evidence.py` parses the
+full output of each executed command into `Evidence`:
+
+| Tool output | Evidence | Finding severity |
+|-------------|----------|------------------|
+| States the target is vulnerable | `confirmed` | The tool's own rating (CVSS score first, then risk factor); `low` if it gives none |
+| Calls it likely | `suspected` | `info`, titled "Suspected: …" |
+| Anything else, including output no parser understands | none | No finding beyond an `info` note on how the check went |
+
+`Finding` itself rejects any severity above `info` without confirmed evidence of
+that severity. A dry-run, blocked or failed check says so in its title, so it
+cannot be read as a clean result.
+
+Only nmap output is parsed today, and only checks that report through nmap's
+`vulns` library. Issues printed as free text, and results from other tools such
+as nikto, are not rated: the operator has to read them. "0 confirmed" therefore
+means that nothing was proven, not that the target is safe. To support another
+tool, add a parser to `PARSERS`.
+
 ## Audit trail & attack timeline
 
 Every `CommandRecord` now carries the `tool` and its `intensity`, so the audit
 log answers *which tool was used, when, and how intrusive it was*. The reporter
 emits an **attack timeline** (actions ordered by timestamp) in addition to the
-audit log. This is the replayable record that reproducible audit reports and
+audit log. Both show how each executed command ended and how much evidence it
+produced. This is the replayable record that reproducible audit reports and
 timeline replay build on.
 
 ## Execution model
@@ -185,6 +208,8 @@ gate, the intensity gate, the sandbox, and the step cap identically.
 
 - **Add a tool:** register a `Tool` in `tools.registry` (or load a YAML catalog).
   Execution still goes through the sandbox gate — no agent code changes.
+- **Rate a tool's results:** add a parser to `tools.evidence.PARSERS`. Without
+  one, the tool runs but its output never raises a finding's severity.
 - **Add an agent:** subclass `Agent`, give it a `role`/`phase` and a system
   prompt, and wire it into `graph._make_agents` and the orchestrator pipeline.
 - **Add a provider:** set the model string in `config.MODEL_PROFILES`; LiteLLM

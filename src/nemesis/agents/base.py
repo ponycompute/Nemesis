@@ -16,6 +16,7 @@ from ..config import Settings
 from ..llm import make_llm
 from ..roe import RulesOfEngagement, ScopeError
 from ..state import CommandRecord, EngagementState, Finding
+from ..tools.evidence import extract_evidence
 from ..tools.registry import Tool, ToolRegistry
 from ..tools.sandbox import Sandbox
 
@@ -93,17 +94,35 @@ class Agent:
                 allowed=False, executed=False,
                 tool=tool_name, intensity=intensity, reason=str(exc),
             )
+        executed = not self.settings.dry_run
         return CommandRecord(
             agent=self.role, target=",".join(Sandbox.extract_targets(command)),
-            command=command, allowed=True, executed=not self.settings.dry_run,
+            command=command, allowed=True, executed=executed,
             tool=tool_name, intensity=intensity,
-            exit_code=result.exit_code, output=result.output[:4000],
+            exit_code=result.exit_code if executed else None,
+            output=result.output[:4000],
+            evidence=extract_evidence(command, result.stdout) if executed else [],
         )
 
     def note(self, target: str, title: str, detail: str, severity: str = "info") -> Finding:
         return Finding(
             phase=self.phase, target=target, title=title, detail=detail, severity=severity
         )
+
+    def evidence_findings(self, record: CommandRecord) -> list[Finding]:
+        """One finding per piece of evidence, rated only by that evidence."""
+        findings = []
+        for ev in record.evidence:
+            rating = ev.rating or "none given by the tool"
+            detail = f"{ev.status.capitalize()} by {ev.check or record.tool}; rating: {rating}."
+            if ev.ids:
+                detail += f" {', '.join(ev.ids)}."
+            findings.append(Finding(
+                phase=self.phase, target=ev.location or record.target,
+                title=ev.title if ev.status == "confirmed" else f"Suspected: {ev.title}",
+                detail=detail, severity=ev.severity, evidence=ev,
+            ))
+        return findings
 
     # Subclasses implement the actual step; this base no-op keeps the graph safe.
     def act(self, state: EngagementState) -> dict:

@@ -118,6 +118,10 @@ def op_run(ctx: NemesisContext, objective: str, dry_run: bool = True) -> dict:
         "commands_executed": sum(1 for c in commands if c.executed),
         "commands_blocked": sum(1 for c in commands if not c.allowed),
         "findings": len(state.get("findings", [])),
+        "findings_confirmed": sum(
+            1 for f in state.get("findings", [])
+            if f.evidence and f.evidence.status == "confirmed"
+        ),
         "report": state.get("report", ""),
     }
 

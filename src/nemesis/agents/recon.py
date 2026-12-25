@@ -55,10 +55,10 @@ class ReconAgent(Agent):
             [{"role": "user", "content": f"{self._ctx(state)}\n\nScan output:\n{record.output}"}],
         )
 
-        findings = []
+        findings = self.evidence_findings(record)
         if record.allowed:
             findings.append(
-                self.note(target, f"Recon completed on {target}",
+                self.note(target, f"Recon {record.outcome} on {target}",
                           guidance, severity="info")
             )
         return {
