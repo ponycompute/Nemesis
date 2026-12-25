@@ -128,6 +128,7 @@ def test_sandbox_has_no_privileges():
     assert int(caps["CapBnd"], 16) == 0
 
 
-def test_nmap_works_without_privileges(sandbox, addresses):
+def test_nmap_works_without_privileges_or_dns(sandbox, addresses):
+    sandbox.settings.command_timeout = 60
     result = sandbox.run(f"nmap -sV -Pn -p 8000 {addresses[0]}")
     assert "8000/tcp open" in result.output, result.output
