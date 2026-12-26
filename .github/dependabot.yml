@@ -14,3 +14,10 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /tui
+    schedule:
+      interval: monthly
+    groups:
+      rust:
+        patterns: ["*"]

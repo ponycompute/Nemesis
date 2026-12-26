@@ -34,6 +34,7 @@ CI runs these on every pull request, and all of them must pass before a merge.
 |--------|----------------|
 | `test (3.10)`, `test (3.12)` | `ruff check .` and `pytest -q` |
 | `sandbox` | `docker compose -f docker/docker-compose.yml build` then `NEMESIS_DOCKER_TESTS=1 pytest -q tests/integration` |
+| `tui` | In `tui/`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `NEMESIS_BIN=nemesis cargo test -- --include-ignored` |
 
 The offline tests need no API keys and no Docker.
 
