@@ -340,7 +340,9 @@ the real CLI, so a change to the options or the question fails there.
 - **Add an agent:** subclass `Agent`, give it a `role`/`phase` and a system
   prompt, and wire it into `graph._make_agents` and the orchestrator pipeline.
 - **Use another model or provider:** set `NEMESIS_MODEL` to a LiteLLM identifier
-  for every role, or edit `config.MODEL_PROFILES` for a choice per role.
+  for every role, or edit `config.MODEL_PROFILES` for a choice per role. For any
+  OpenAI-compatible endpoint, set `NEMESIS_API_BASE` as well. Provider keys such as
+  `OPENAI_API_KEY` are never sent there, only `NEMESIS_API_KEY`.
 
 ## Roadmap
 

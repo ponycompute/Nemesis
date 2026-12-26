@@ -142,6 +142,41 @@ cp .env.example .env            # add your model provider key(s)
    nemesis export report.json report.html timeline.csv
    ```
 
+## Choosing a model
+
+By default Nemesis calls Anthropic with your `ANTHROPIC_API_KEY`. There are three ways to
+change that, all through the environment or `.env`:
+
+| To use | Set |
+|--------|-----|
+| Another provider | `NEMESIS_MODEL` to a [LiteLLM name](https://docs.litellm.ai/docs/providers), plus that provider's key |
+| Any OpenAI-compatible endpoint | `NEMESIS_API_BASE`, `NEMESIS_MODEL` as that endpoint names it, and `NEMESIS_API_KEY` if it needs one |
+| The coding agent you already have | Nothing: let it drive Nemesis over [MCP](#mcp-server-drive-nemesis-from-claude-code--codex) |
+
+The endpoint can be a local model server, a company gateway or a proxy for a subscription.
+For example, with [Hermes Agent's proxy](https://hermesagent.com/docs/user-guide/features/subscription-proxy)
+for a Nous Portal or xAI subscription running on your machine:
+
+```bash
+export NEMESIS_API_BASE=http://127.0.0.1:8645/v1
+export NEMESIS_MODEL=Hermes-4-405B
+nemesis run --roe roe.yaml --objective "Map the staging web tier"
+```
+
+**Before you connect a subscription:**
+
+- Check that its terms allow use from other tools. Breaking them can cost you the account.
+  Anthropic, for one, [does not permit](https://code.claude.com/docs/en/legal-and-compliance)
+  third-party tools to run on Claude Free, Pro or Max plan credentials: use an API key, or
+  run Claude Code itself with the Nemesis MCP server.
+- Nemesis has no subscription login and does not read other tools' credentials. The proxy
+  is yours to choose and run.
+- The endpoint sees your targets and tool output. Use one that your engagement allows.
+
+Over MCP, your agent picks the objective and reads the report. The agents inside Nemesis
+still make their own model calls. Without a working model, checks run in a fixed order and
+the report has no written analysis.
+
 ## Terminal UI
 
 `nemesis-tui` is an optional front end for `nemesis run`, written in Rust with

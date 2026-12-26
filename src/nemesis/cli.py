@@ -15,10 +15,11 @@ import pathlib
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
-from .config import Profile, load_settings
+from .config import Profile, SettingsError, load_settings
 from .export import EngagementRecord, ExportError, renderer_for
 from .graph import Engine
 from .roe import RulesOfEngagement, ScopeError
@@ -109,11 +110,17 @@ def run(
         except CatalogError as exc:
             console.print(f"[red]Invalid catalog:[/red] {exc}")
             raise typer.Exit(2) from exc
-    settings = load_settings(
-        profile=profile, dry_run=dry_run, planner=planner, catalog_path=catalog
-    )
+    try:
+        settings = load_settings(
+            profile=profile, dry_run=dry_run, planner=planner, catalog_path=catalog
+        )
+    except SettingsError as exc:
+        console.print(f"[red]Invalid settings:[/red] {escape(str(exc))}")
+        raise typer.Exit(2) from exc
     if dry_run:
         console.print("[cyan]Dry-run: commands will be logged, not executed.[/cyan]")
+    elif settings.api_base:
+        console.print(f"Model calls go to {settings.api_base} ({settings.model}).", markup=False)
 
     engine = Engine(r, settings)
     state = engine.run(objective)
