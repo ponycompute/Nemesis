@@ -67,6 +67,13 @@ them. For each command, `nemesis.tools.egress`:
 3. opens the firewall for those addresses only, and closes it when the command
    ends.
 
+The scope gate cannot tell that an excluded hostname lives at a targeted address,
+so excluded hostnames are resolved too whenever a command targets an address or a
+range. Their addresses stay closed, and a command aimed only at them is refused.
+In a range, an address excluded only by port or path is closed as well. A range is
+refused if an excluded hostname does not resolve or is a wildcard: list those by
+address.
+
 A redirect to any other address therefore fails, even to another in-scope host.
 That host needs its own command. If the sandbox is not behind the firewall, or
 the policy cannot be applied, the command does not run.

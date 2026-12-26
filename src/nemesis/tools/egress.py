@@ -22,13 +22,14 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import socket
 import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from ..config import Settings
-from ..roe import IPNetwork, RulesOfEngagement, ScopeError, Target
+from ..roe import IPNetwork, RulesOfEngagement, ScopeError, Target, subtract_networks
 
 _DOCKER_TIMEOUT = 30  # seconds per control command
 
@@ -60,6 +61,14 @@ class EgressPolicy:
         targets: Iterable[str],
         resolve: Callable[[str], list[str]] = resolve_host,
     ) -> EgressPolicy:
+        """Open the addresses of one command's targets.
+
+        The scope gate compares names with names and addresses with addresses, so
+        it cannot see that an excluded hostname lives at a targeted address. That
+        address is closed here. In a range, so is one that an exclusion covers
+        only in part (a port or path), because a scan touches every port.
+        """
+        direct: list[IPNetwork] = []  # targets given as an address or range
         networks: list[IPNetwork] = []
         hosts: list[tuple[str, str]] = []
         for raw in targets:
@@ -68,7 +77,7 @@ class EgressPolicy:
             if target is None or (target.net is None and target.host is None):
                 raise EgressError(f"cannot determine the network of target {raw!r}")
             if target.net is not None:
-                networks.append(target.net)
+                direct.append(target.net)
                 continue
             addresses = resolve(target.host)
             if not addresses:
@@ -80,6 +89,14 @@ class EgressPolicy:
                 _check_resolved(roe, target.host, resolved)
                 networks.append(resolved.net)
                 hosts.append((str(resolved.net.network_address), target.host))
+        if direct:
+            ranged = any(net.num_addresses > 1 for net in direct)
+            allowed = subtract_networks(direct, _excluded_networks(
+                roe, resolve, refuse_wildcards=ranged, whole_hosts_only=not ranged
+            ))
+            if not allowed:
+                raise EgressError("every address of the target belongs to an out_of_scope entry")
+            networks = allowed + networks
         return cls(tuple(dict.fromkeys(networks)), tuple(dict.fromkeys(hosts)))
 
     def ruleset(self) -> str:
@@ -112,6 +129,50 @@ class EgressPolicy:
     def hosts_file(self) -> str:
         lines = ["127.0.0.1 localhost", *(f"{addr} {name}" for addr, name in self.hosts)]
         return "\n".join(lines) + "\n"
+
+
+def _excluded_networks(
+    roe: RulesOfEngagement,
+    resolve: Callable[[str], list[str]],
+    *,
+    refuse_wildcards: bool,
+    whole_hosts_only: bool = False,
+) -> list[IPNetwork]:
+    """Every address an exclusion stands for, whatever port or path it names.
+
+    With ``whole_hosts_only``, exclusions that name a scheme, port or path are left out.
+    """
+    excluded: list[IPNetwork] = []
+    for entry in roe.out_of_scope:
+        target = Target.parse(entry)
+        if target is None:
+            # An address glob ("10.0.0.*") is already enforced by the scope check.
+            # A hostname wildcard could be any address in an approved network.
+            if refuse_wildcards and not re.fullmatch(r"[0-9.*?\[\]!-]+", entry.strip()):
+                raise EgressError(
+                    f"cannot determine the addresses of out_of_scope entry {entry!r}, so an "
+                    "approved address or network may contain it; list it by address"
+                )
+            continue
+        if whole_hosts_only and target.raw.removesuffix(".") != target.host:
+            continue
+        if target.net is not None:
+            excluded.append(target.net)
+            continue
+        try:
+            addresses = resolve(target.host)
+        except EgressError as exc:
+            raise EgressError(
+                f"cannot resolve out_of_scope host {target.host!r}, so the command cannot be "
+                "kept away from it; list it by address"
+            ) from exc
+        resolved = [Target.parse(address) for address in addresses]
+        if not resolved or any(r is None or r.net is None for r in resolved):
+            raise EgressError(
+                f"out_of_scope host {target.host!r} has no usable address; list it by address"
+            )
+        excluded += [r.net for r in resolved]
+    return excluded
 
 
 def _check_resolved(roe: RulesOfEngagement, host: str, resolved: Target) -> None:

@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import subprocess
 
@@ -58,6 +59,45 @@ def test_hosts_resolving_outside_the_scope_are_refused(host):
 def test_policy_refuses_out_of_scope_targets():
     with pytest.raises(ScopeError):
         policy("other.test")
+
+
+def policy_with_exclusions(out_of_scope, *targets, in_scope=("10.0.0.0/24",)):
+    roe = RulesOfEngagement.from_dict(dict(
+        engagement="t", operator="op", in_scope=in_scope, out_of_scope=out_of_scope,
+    ))
+
+    def resolve(host):
+        if host not in DNS:
+            raise EgressError(f"cannot resolve {host}")
+        return DNS[host]
+
+    return EgressPolicy.for_targets(roe, targets, resolve=resolve)
+
+
+@pytest.mark.parametrize("exclusion", [
+    "internal.example.test", "http://internal.example.test/admin", "10.0.0.7:22",
+])
+def test_range_scan_is_kept_away_from_every_excluded_host(exclusion):
+    networks = policy_with_exclusions((exclusion,), "10.0.0.0/24").networks
+    assert not any(ipaddress.ip_address("10.0.0.7") in n for n in networks)
+    assert sum(n.num_addresses for n in networks) == 255
+
+
+@pytest.mark.parametrize("exclusion,target,needle", [
+    ("internal.example.test", "10.0.0.7", "belongs to an out_of_scope entry"),
+    ("internal.example.test", "http://10.0.0.7:8080", "belongs to an out_of_scope entry"),
+    ("missing.example.test", "10.0.0.0/24", "cannot resolve out_of_scope host"),
+    ("*.prod.example.test", "10.0.0.0/24", "cannot determine the addresses"),
+])
+def test_address_targets_that_may_be_an_excluded_host_are_refused(exclusion, target, needle):
+    with pytest.raises(EgressError, match=needle):
+        policy_with_exclusions((exclusion,), target)
+
+
+@pytest.mark.parametrize("exclusion", ["10.0.0.7:22", "*.prod.example.test"])
+def test_single_address_stays_testable_beside_a_narrower_or_unrelated_exclusion(exclusion):
+    networks = policy_with_exclusions((exclusion,), "10.0.0.7").networks
+    assert [str(n) for n in networks] == ["10.0.0.7/32"]
 
 
 # --- applying policies --------------------------------------------------
