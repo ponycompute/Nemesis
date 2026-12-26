@@ -76,6 +76,7 @@ class CommandRecord(BaseModel):
     tool: str | None = None
     intensity: int | None = None
     exit_code: int | None = None
+    unreachable: bool = False  # the tool ran, but reached no service to check
     output: str = ""
     reason: str = ""  # why it was blocked, if it was
     evidence: list[Evidence] = Field(default_factory=list)  # drawn from the full output
@@ -91,6 +92,8 @@ class CommandRecord(BaseModel):
             return "not executed (dry-run)"
         if self.exit_code != 0:
             return f"did not complete (exit code {self.exit_code})"
+        if self.unreachable:
+            return "reached no service"
         return "completed"
 
 

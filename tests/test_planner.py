@@ -2,6 +2,7 @@ from nemesis.agents.planner import ModelPlanner, SequentialPlanner
 from nemesis.config import Profile, load_settings
 from nemesis.graph import Engine
 from nemesis.roe import RulesOfEngagement
+from nemesis.tools.sandbox import SandboxResult
 
 
 def make_roe(**kw):
@@ -79,3 +80,29 @@ def test_engine_model_planner_dry_run_completes():
     state = Engine(make_roe(), settings).run("obj")
     assert state["phase"] == "done"
     assert "Nemesis Engagement Report" in state["report"]
+
+
+# --- when the model cannot be used -----------------------------------------
+
+class BrokenLLM:
+    def complete(self, system, messages):
+        raise RuntimeError("no such model")
+
+
+def test_fallback_reason_is_kept_until_taken():
+    p = ModelPlanner(make_roe(), load_settings(planner="model"), llm=BrokenLLM())
+    assert p.choose_next({"context": {}}) == "recon"
+    assert p.take_fallbacks() == ["the model call failed (RuntimeError: no such model)"]
+    assert p.take_fallbacks() == []
+
+
+def test_unusable_model_still_yields_a_report_that_says_so(monkeypatch):
+    monkeypatch.setattr("nemesis.agents.base.make_llm", lambda role, settings: BrokenLLM())
+    monkeypatch.setattr("nemesis.agents.planner.make_llm", lambda role, settings: BrokenLLM())
+    monkeypatch.setattr("nemesis.tools.sandbox.Sandbox.run",
+                        lambda self, command: SandboxResult(command, 0, "output", ""))
+    state = Engine(make_roe(), load_settings(planner="model")).run("obj")
+    assert any(c.executed for c in state["commands"])
+    assert "Planner fallback" in state["report"]
+    assert "No model commentary" in state["report"]
+    assert "## Command audit log" in state["report"]

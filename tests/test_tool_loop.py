@@ -11,7 +11,7 @@ from nemesis.graph import Engine
 from nemesis.llm import EchoLLM
 from nemesis.roe import RulesOfEngagement
 from nemesis.tools.catalog import load_default_catalog
-from nemesis.tools.discovery import live_hosts
+from nemesis.tools.discovery import live_hosts, reached_nothing
 from nemesis.tools.sandbox import Sandbox, SandboxResult
 
 # The format nmap prints, with documentation addresses.
@@ -162,3 +162,33 @@ def test_model_sees_results_and_can_end_the_phase_early():
     assert "whatweb a.example.com" in llm.prompts[1]
     assert "http_fingerprint" not in llm.prompts[1].split("Available checks:")[1]
     assert "the planner ended the phase" in update["findings"][-1].detail
+
+
+# --- checks that reached nothing -------------------------------------------
+
+FFUF = ":: Progress: [4614/4614] :: Job [1/1] :: 0 req/sec :: Duration: [0:00:00] :: Errors: {} ::"
+
+
+@pytest.mark.parametrize("command, output", [
+    ("whatweb h", 'ERROR Opening: http://h - Connection refused - connect(2) for "h" port 80'),
+    ("sslscan h", "ERROR: Could not open a connection to host h (h) on port 443 (connect: x)."),
+    ("nikto -h h", "- Nikto v2.1.5\n+ No web server found on h:80\n+ 0 host(s) tested"),
+    ("ffuf -u http://h/FUZZ", FFUF.format(4614)),
+    ("nmap -sn h", "Nmap done: 1 IP address (0 hosts up) scanned in 3.02 seconds"),
+])
+def test_tool_that_could_not_connect_is_not_reported_as_completed(monkeypatch, command, output):
+    assert reached_nothing(command, output)
+    monkeypatch.setattr(Sandbox, "run", lambda self, c: SandboxResult(c, 0, "", output))
+    agent = Engine(make_roe(in_scope=["h"]), load_settings()).agents["recon"]
+    assert agent.run_command({}, command).outcome == "reached no service"
+
+
+@pytest.mark.parametrize("command, output", [
+    ("nikto -h h", "+ 6544 items checked: 0 error(s)\n+ 1 host(s) tested"),
+    ("ffuf -u http://h/FUZZ", FFUF.format(0)),
+    ("ffuf -u http://h/FUZZ", FFUF.format(14)),
+    ("nmap -sV -Pn h", PORTS),
+    ("curl http://h", "ERROR Opening: "),
+])
+def test_tool_that_connected_is_not_called_unreachable(command, output):
+    assert not reached_nothing(command, output)

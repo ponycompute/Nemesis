@@ -37,10 +37,7 @@ class ReporterAgent(Agent):
 
         finding_lines = "\n".join(_finding(f) for f in findings) or "No findings recorded."
 
-        narrative = self.llm.complete(
-            self.system_prompt(),
-            [{"role": "user", "content": f"{self._ctx(state)}\n\nFindings:\n{finding_lines}"}],
-        )
+        narrative = self.ask(f"{self._ctx(state)}\n\nFindings:\n{finding_lines}")
 
         executed = sum(1 for c in commands if c.executed)
         blocked = sum(1 for c in commands if not c.allowed)
@@ -80,7 +77,9 @@ class ReporterAgent(Agent):
             f"**Operator:** {self.roe.operator}\n"
             f"**Objective:** {state.get('objective', '')}\n"
             f"**Scope:** {', '.join(self.roe.in_scope)}\n\n"
-            f"## Executive summary\n\n{narrative}\n\n"
+            f"## Executive summary\n\n"
+            f"_Written by a model. Only the findings below that quote evidence are proven._\n\n"
+            f"{narrative}\n\n"
             f"## Findings\n\n{finding_lines}\n\n"
             f"## Attack timeline\n\n{timeline}\n\n"
             f"## Command audit log\n\n"

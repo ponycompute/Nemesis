@@ -58,6 +58,7 @@ class Orchestrator(Agent):
             "next_agent": nxt,
             "phase": phase,
             "step": step + 1,
+            "findings": self.fallback_findings(self.planner),
             "messages": [{"role": self.role,
                           "content": f"[{self.settings.planner}] routing to {nxt}."}],
         }

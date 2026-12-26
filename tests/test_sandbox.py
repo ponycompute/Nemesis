@@ -4,7 +4,7 @@ import pytest
 
 from nemesis.config import load_settings
 from nemesis.roe import RulesOfEngagement, ScopeError
-from nemesis.tools.sandbox import Sandbox
+from nemesis.tools.sandbox import Sandbox, plain_text
 
 
 def make_sandbox():
@@ -142,5 +142,23 @@ def test_command_runs_as_argv_without_a_shell(monkeypatch):
     sb = make_mixed_sandbox()
     sb._exec("nmap -sV 10.0.0.5")
     assert calls == [
-        ["docker", "exec", sb.settings.sandbox_container, "nmap", "-sV", "10.0.0.5"]
+        ["docker", "exec", sb.settings.sandbox_container,
+         "timeout", "--kill-after=5", "300", "nmap", "-sV", "10.0.0.5"]
     ]
+
+
+@pytest.mark.parametrize("code", [124, 137])
+def test_timed_out_command_keeps_its_partial_output(monkeypatch, code):
+    monkeypatch.setattr(
+        "nemesis.tools.sandbox.subprocess.run",
+        lambda argv, **kw: subprocess.CompletedProcess(argv, code, "80/tcp open", ""),
+    )
+    result = make_mixed_sandbox()._exec("nmap -sV 10.0.0.5")
+    assert result.exit_code == code
+    assert "80/tcp open" in result.output
+    assert "timed out after 300s" in result.output
+
+
+def test_plain_text_drops_control_sequences_and_overwritten_progress():
+    raw = "\x1b[1m\x1b[31mERROR\x1b[0m\r\n:: 1/9 ::\r\x1b[2K:: 9/9 ::\nend\r\n\x1b]0;title\x07x"
+    assert plain_text(raw) == "ERROR\n:: 9/9 ::\nend\nx"

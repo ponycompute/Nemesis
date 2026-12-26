@@ -1,4 +1,4 @@
-"""Read live hosts out of tool output.
+"""Read from tool output which hosts are live and whether a check reached anything.
 
 A range in the scope says where to look, not what is there. Tools that need one
 host, such as web scanners, can only run once a sweep of the range has found some.
@@ -14,6 +14,24 @@ import shlex
 
 _HOST = re.compile(r"^Nmap scan report for (?:.* \()?([0-9a-fA-F:.]+)\)?$")
 _OPEN = re.compile(r"^\d+/\w+\s+open\s")
+
+
+# These tools exit with status 0 even if they could not connect to the target.
+_UNREACHED = {
+    "nmap": re.compile(r"^Nmap done: .*\(0 hosts up\)", re.MULTILINE),
+    "whatweb": re.compile(r"\AERROR Opening: "),
+    "sslscan": re.compile(r"^ERROR: Could not open a connection", re.MULTILINE),
+    "nikto": re.compile(r"^\+ 0 host\(s\) tested", re.MULTILINE),
+    # Every request failed: the error count equals the number of words.
+    "ffuf": re.compile(r"Progress: \[(\d+)/\1\].*:: Errors: \1 ::"),
+}
+
+
+def reached_nothing(command: str, output: str) -> bool:
+    """Whether the tool says it found nothing to talk to, so it checked nothing."""
+    argv = shlex.split(command)
+    pattern = _UNREACHED.get(argv[0].rsplit("/", 1)[-1]) if argv else None
+    return bool(pattern and pattern.search(output))
 
 
 def live_hosts(command: str, stdout: str) -> list[str]:

@@ -125,7 +125,8 @@ Model planning is kept safe by construction:
   actions still run through the specialists and the RoE-gated sandbox.
 - Each phase and each check runs **at most once**, so the graph always terminates.
 - Any invalid/unparseable model output **falls back** to the deterministic
-  choice, so a misbehaving model can neither route out of bounds nor stall.
+  choice, so a misbehaving model can neither route out of bounds nor stall. The
+  report counts these decisions and says why, so they never pass for the model's.
 - The **step cap** and the **command cap** (`NEMESIS_MAX_COMMANDS`, 40 by default)
   apply regardless of planner. Checks left out are listed in the report.
 
@@ -168,7 +169,12 @@ full output of each executed command into `Evidence`:
 
 `Finding` itself rejects any severity above `info` without confirmed evidence of
 that severity. A dry-run, blocked or failed check says so in its title, so it
-cannot be read as a clean result.
+cannot be read as a clean result. So does a check that "reached no service": most
+of these tools exit with status 0 even when every connection was refused.
+
+The executive summary and the analysis in each phase note are the model's own
+words, and are labelled as such. If a model call fails, the report is still
+written, with the reason in place of the text.
 
 Only nmap output is parsed today, and only checks that report through nmap's
 `vulns` library. Issues printed as free text, and results from other tools such
@@ -190,6 +196,10 @@ timeline replay build on.
 - Commands run via `docker exec`, without a shell, into the `nemesis-sandbox` container defined in
   `docker/docker-compose.yml`, behind the per-command egress firewall.
 - The container is disposable and runs as a non-root user.
+- The time limit (`NEMESIS_COMMAND_TIMEOUT`) is enforced inside the container, so a
+  tool that exceeds it is stopped and cannot send traffic during a later command.
+  What it printed until then is kept.
+- Terminal control sequences are removed from tool output before it is stored.
 - `--dry-run` short-circuits execution: commands are validated, logged, and
   returned as if run, with no side effects. This is also what the test suite and
   CI use, so no credentials or network are required to exercise the full graph.
@@ -229,8 +239,8 @@ gate, the intensity gate, the sandbox, and the step cap identically.
   one, the tool runs but its output never raises a finding's severity.
 - **Add an agent:** subclass `Agent`, give it a `role`/`phase` and a system
   prompt, and wire it into `graph._make_agents` and the orchestrator pipeline.
-- **Add a provider:** set the model string in `config.MODEL_PROFILES`; LiteLLM
-  handles the rest.
+- **Use another model or provider:** set `NEMESIS_MODEL` to a LiteLLM identifier
+  for every role, or edit `config.MODEL_PROFILES` for a choice per role.
 
 ## Roadmap
 

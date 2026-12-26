@@ -34,12 +34,17 @@ class LLM:
         import litellm
 
         full = [{"role": "system", "content": system}, *messages]
-        resp = litellm.completion(
-            model=self.model,
-            messages=full,
-            temperature=self.settings.temperature,
-        )
+        options = {}
+        if self.settings.temperature is not None:
+            options["temperature"] = self.settings.temperature
+        resp = litellm.completion(model=self.model, messages=full, **options)
         return resp["choices"][0]["message"]["content"] or ""
+
+
+def describe_error(exc: Exception) -> str:
+    """One short line for a report about a failed model call."""
+    text = " ".join(str(exc).split())
+    return f"the model call failed ({type(exc).__name__}: {text[:200]})"
 
 
 class EchoLLM(LLM):

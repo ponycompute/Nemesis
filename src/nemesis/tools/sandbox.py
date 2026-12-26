@@ -69,6 +69,10 @@ _WRAPPERS = frozenset({
 })
 
 
+_KILL_AFTER = 5  # seconds a tool gets to stop once its time is up
+_TIMED_OUT = (124, 137)  # exit codes of timeout(1), 137 if it had to kill the tool
+
+
 class _Unverifiable(Exception):
     """A command whose targets cannot be determined with confidence."""
 
@@ -108,6 +112,16 @@ def _parse_targets(command: str) -> tuple[list[str], list[str]]:
             # A short option with an attached host or path, such as "-hother.test".
             raise _Unverifiable(f"cannot verify option {arg!r}")
     return argv, list(dict.fromkeys(targets))
+
+
+# Colours, cursor movement and other control sequences.
+_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\^_])")
+
+
+def plain_text(raw: str) -> str:
+    """Tool output as it reads on screen: no control sequences, no overwritten progress."""
+    lines = _ANSI.sub("", raw).replace("\r\n", "\n").split("\n")
+    return "\n".join(line.rstrip("\r").rsplit("\r", 1)[-1] for line in lines)
 
 
 @dataclass
@@ -188,8 +202,12 @@ class Sandbox:
                 self.egress.close()
 
     def _exec(self, command: str) -> SandboxResult:
+        limit = self.settings.command_timeout
         docker_cmd = [
             "docker", "exec", self.settings.sandbox_container,
+            # Ending the docker client leaves the tool running, so the time limit
+            # has to be enforced inside the container.
+            "timeout", f"--kill-after={_KILL_AFTER}", str(limit),
             *shlex.split(command),
         ]
         try:
@@ -197,10 +215,14 @@ class Sandbox:
                 docker_cmd,
                 capture_output=True,
                 text=True,
-                timeout=self.settings.command_timeout,
+                timeout=limit + 2 * _KILL_AFTER,
             )
-            return SandboxResult(command, proc.returncode, proc.stdout, proc.stderr)
+            if proc.returncode in _TIMED_OUT:  # keep what the tool printed until then
+                proc.stderr += f"\ncommand timed out after {limit}s"
+            return SandboxResult(
+                command, proc.returncode, plain_text(proc.stdout), plain_text(proc.stderr)
+            )
         except subprocess.TimeoutExpired:
             return SandboxResult(
-                command, 124, "", f"command timed out after {self.settings.command_timeout}s"
+                command, 124, "", f"command timed out after {limit}s and may still be running"
             )
