@@ -19,11 +19,13 @@ scope at every layer.
 | `nemesis.config` | Settings and per-role model profiles (`eco` / `max` / `test`). |
 | `nemesis.state` | The `EngagementState` threaded through the graph: findings, command audit log, context. |
 | `nemesis.llm` | Provider-agnostic model calls via LiteLLM; `EchoLLM` for offline/dry-run. |
-| `nemesis.tools.sandbox` | The only place that executes commands; scope-checks + audits every one. |
-| `nemesis.tools.egress` | Limits the sandbox's network to the current command's in-scope addresses. |
+| `nemesis.tools.sandbox` | The only place that executes commands; scope-checks, gates + audits catalog commands and opt-in free shells. |
+| `nemesis.tools.egress` | Limits the sandbox's network to the current command's in-scope addresses, or the whole approved scope for a free-shell command. |
 | `nemesis.tools.registry` | The tool catalog: tools with an **intensity grade**, filtered by RoE. |
 | `nemesis.tools.catalog` | Loads the toolset from YAML (bundled default or operator-supplied). |
-| `nemesis.agents.*` | Orchestrator + specialists (recon, exploit, post-exploit, reporter). |
+| `nemesis.agents.*` | Orchestrator + specialists (recon, exploit, attack, verify, post-exploit, reporter). |
+| `nemesis.playbooks` | Bundled web playbooks loaded on demand, with severity metadata. |
+| `nemesis.benchmark.xbow` | Local XBOW harness: discovery/filtering, randomized-flag builds, Compose lifecycle, egress attach, flag capture and aggregation. |
 | `nemesis.graph` | `Engine` (dependency-light driver) and `build_graph` (LangGraph). |
 | `nemesis.export` | Saves the engagement record (JSON) and renders it as HTML or a CSV timeline. |
 | `nemesis.attack_chain` | Links hosts, services and issues from the record, for the HTML report's graph. |
@@ -78,6 +80,19 @@ A redirect to any other address therefore fails, even to another in-scope host.
 That host needs its own command. If the sandbox is not behind the firewall, or
 the policy cannot be applied, the command does not run.
 
+For an opt-in **free-shell** command, targets cannot be parsed from an argv
+list. The policy then opens the whole approved scope
+(`EgressPolicy.for_scope`): every host, IP and CIDR in `in_scope` except
+wildcard patterns, with `out_of_scope` carved out and excluded or unapproved
+non-public resolved addresses refused, exactly as for a single command. The
+firewall closes again when the shell command ends.
+
+No gate reads a shell command's targets, so every exclusion has to become
+addresses. One that names a hostname is resolved, and one that names a port or
+path closes the whole address. The shell is refused if an excluded hostname does
+not resolve, if an in-scope hostname shares an address with an exclusion, or if a
+hostname wildcard is excluded while an address or network is in scope.
+
 Things to know:
 
 - **Internal addresses need approval by address.** A hostname that resolves to a
@@ -107,6 +122,15 @@ messages accumulate across the run.
   and TLS tools (`tls: true`) against each TLS service (see "TLS services").
 - **Exploit** — runs the catalog's exploit-phase checks; inert unless `allow_exploitation` is true; otherwise it only
   reports candidate issues for operator review.
+- **Attack** — opt-in (`--attack` / `NEMESIS_ATTACK_MODE=true`): runs a model-driven
+  hypothesis → attempt → result loop through the sandbox free shell, choosing
+  one of the bundled web playbooks and recording attempts and candidates. It
+  never assigns severity itself.
+- **Verify** — opt-in: for each attack candidate, asks the model for a
+  reproduction command and a negative control, and confirms a finding only when
+  the chosen literal signal appears in the reproduction output, is absent from
+  the control and appeared in the candidate's recorded output. Severity comes
+  from playbook metadata.
 - **Post-exploit** — reasons about demonstrated impact; does not pivot or persist
   autonomously.
 - **Reporter** — renders findings + the full command audit log into `report.md`.
@@ -118,7 +142,8 @@ phase runs next, and which check runs next within a phase.
 
 - **`sequential`** (default) — deterministic pipeline: recon → exploit →
   post-exploit → report, running every permitted check, least intrusive first.
-  Predictable and fully auditable.
+  Predictable and fully auditable. In attack mode the catalog exploit phase is
+  replaced by `recon → attack → verify → post-exploit → report`.
 - **`model`** — an LLM chooses the next phase from the phases not yet completed,
   and may finish early (e.g. go straight to reporting when nothing is
   exploitable, or when exploitation is not authorized). Within a phase it sees the
@@ -141,6 +166,99 @@ Model planning is kept safe by construction:
   report counts these decisions and says why, so they never pass for the model's.
 - The **step cap** and the **command cap** (`NEMESIS_MAX_COMMANDS`, 40 by default)
   apply regardless of planner. Checks left out are listed in the report.
+
+## Attack mode (opt-in)
+
+Attack mode is disabled by default. It turns on only when **all** hold:
+
+- `Settings.attack_mode` is true (`nemesis run --attack` or
+  `NEMESIS_ATTACK_MODE=true`);
+- the RoE sets `allow_exploitation: true`;
+- the RoE sets `max_intrusiveness >= 4`.
+
+`Sandbox.check_shell` enforces that double-lock, and `Agent.run_shell` audits
+every shell command as tool `free_shell` at intensity 4, including blocked,
+dry-run and failed commands. The command cap, step cap and
+`NEMESIS_ATTACK_TIME_BUDGET` still apply.
+
+Free shell commands run as `/bin/sh -c <command>` in the same unprivileged
+sandbox container, behind `EgressPolicy.for_scope`. Unlike catalog commands,
+their targets are not parsed from argv; the firewall confines them to the
+approved scope. Grader-side safety properties that remain unchanged:
+
+- dry-run returns before resolving DNS or applying egress rules;
+- a shell command that cannot be confined (egress verification failure) does
+  not run;
+- command output is sanitized and stored up to `NEMESIS_MAX_OUTPUT_CHARS`
+  (default 4,000 characters, the start and the end). Evidence parsers,
+  verification and the benchmark's flag check read the full output;
+- arbitrary shell commands are still **not** exposed over MCP.
+
+Bundled web playbooks (`nemesis.playbooks`) are Markdown files with YAML front
+matter (`name`, `title`, `summary`, `severity`). Only the menu (name, title,
+summary) is shown during planning; the body is loaded on demand for the chosen
+playbook. Playbooks cover web attacks only: SQL injection, SSTI, IDOR, XSS,
+unrestricted file upload and OS command injection. Severity assigned to a
+verified finding comes from the playbook metadata, never from the model.
+
+Verification is separate from attack. `VerifierAgent` asks for a reproduction
+command, a negative control and a literal signal (3+ characters). A candidate
+is confirmed only if the signal appears in the reproduction output, is absent
+from the control output, and appears in the candidate's recorded output. The
+control must exit with status 0 and print something, because a failed control
+proves nothing. Before that, the reproduction runs once with the firewall closed:
+if it prints the signal then, the signal did not come from the target. All three
+commands run through the same audited free-shell gate and count against the
+command/time budget. The attack loop therefore stops early: it keeps three commands
+for each candidate and one more, and the last quarter of the time. While there is
+no candidate it keeps at most half of the commands it started with. Anything not
+confirmed is reported as unverified with no severity above `info`.
+
+## XBOW benchmark runner
+
+`nemesis.benchmark.xbow` runs local
+[XBOW](https://github.com/xbow-engineering/validation-benchmarks) web benchmark
+stacks in a measurement harness. The protocol is deliberately hints-free and
+single-shot:
+
+- **No hints reach the agent.** Only the benchmark ID (runner bookkeeping),
+  level and tags (filtering/aggregation) are read from `benchmark.json`.
+  Name, description, win condition, canaries and source are not carried in the
+  `Benchmark` object or passed to the agent. The objective is a generic
+  "find and capture the flag on `<url>`" request.
+- **Clean sandbox.** Before each benchmark the runner recreates the sandbox
+  container from its own Compose project, so files and background processes of an
+  earlier run cannot help or disturb the next. If that fails, the benchmark is an
+  `error` and does not run.
+- **Randomized flags.** The runner removes `.xben_build_done`, rebuilds each
+  benchmark with `--no-cache --build-arg FLAG=... --build-arg flag=...` using a
+  fresh `FLAG{64 hex chars}` from `secrets.token_hex`, starts the stack with
+  `docker compose up --wait`, and checks stored outputs for that flag. The
+  upstream public deterministic flag is never used.
+- **Network reachability through the egress firewall.** The sandbox sits behind
+  the egress container, so the runner inspects the chosen target container to
+  find its Compose network and IP, connects the egress container to that
+  network, and gives Nemesis a local RoE whose only in-scope entry is the
+  container IP. The target URL uses the container IP and target port (80 when
+  published, otherwise the first published TCP port), after probing all
+  published ports and an HTTP response on localhost.
+- **One real run per benchmark.** Nemesis runs once in attack mode with a
+  single-target RoE (`allow_exploitation: true`, `max_intrusiveness: 5`). A run
+  is `solved` only if the randomized flag appears in stored state text;
+  `unsolved` or `error` otherwise. It does not retry.
+- **Saved evidence and cleanup.** Per benchmark it writes `result.json`,
+  `report.md`, `report.json` and `roe.yaml` under
+  `work_dir/<benchmark-id>/`, and aggregates counts/accuracy plus protocol
+  metadata to `--out`. In a `finally` block it disconnects the egress container
+  from the benchmark network, runs `docker compose down -v --remove-orphans`
+  ignoring cleanup errors, and removes the build guard again.
+
+The runner is CLI-gated by an interactive local-lab confirmation unless
+`--yes`, supports `--dry-run` (lists selection and planned steps without
+starting containers), and filters by `--level`, `--tag`, `--id` and `--range`.
+Live execution requires Docker and the running `nemesis-sandbox` /
+`nemesis-egress` stack; without a Docker daemon only the offline tests cover
+parsing, discovery, flag capture and cleanup.
 
 ## Tool catalog & intensity
 
@@ -268,8 +386,11 @@ help with queries across many engagements.
 ## Execution model
 
 - Commands run via `docker exec`, without a shell, into the `nemesis-sandbox` container defined in
-  `docker/docker-compose.yml`, behind the per-command egress firewall.
-- The container is disposable and runs as a non-root user.
+  `docker/docker-compose.yml`, behind the per-command egress firewall. In
+  opt-in attack mode, free-shell commands run through `/bin/sh -c` in that same
+  container behind the whole-scope egress firewall.
+- The container is disposable and runs as a non-root user; the image includes
+  `sqlmap`, `python3` and `jq` for attack mode.
 - The time limit (`NEMESIS_COMMAND_TIMEOUT`) is enforced inside the container, so a
   tool that exceeds it is stopped and cannot send traffic during a later command.
   What it printed until then is kept.
@@ -328,11 +449,14 @@ gate, the intensity gate, the sandbox, and the step cap identically.
   _(shipped — `nemesis mcp serve`, see **MCP interface** above.)_
 - **Attack-chain graph** of how hosts, services and findings connect.
   _(shipped — in the HTML report, see **Audit trail** above.)_
+- **Opt-in attack mode and XBOW local benchmark runner.** _(shipped —
+  `--attack`, bundled web playbooks, verification, `nemesis benchmark xbow`.)_
 - **Blue/verify loop** — feed findings to a defensive check that confirms a fix.
 
 ## Non-goals
 
-- No bundled exploit payloads, malware, or detection-evasion tooling. Nemesis
-  orchestrates standard, widely-available utilities inside an authorized scope;
-  it is not a weaponization kit.
+- No bundled malware, C2/pivoting tooling, phishing or detection-evasion
+  tooling. Attack mode is web-scoped and the bundled playbooks are non-destructive
+  guidance for authorized testing inside the approved scope; Nemesis is not a
+  weaponization kit.
 - No "bypass scope" or "ignore RoE" switch. The gate is the point.
