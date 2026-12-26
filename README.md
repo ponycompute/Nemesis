@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="docs/assets/banner.svg" alt="Nemesis: autonomous red team agents that stay inside the Rules of Engagement" width="100%">
-</p>
-
-<h1 align="center">Nemesis</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <img src="docs/assets/logo-light.png" alt="Nemesis" width="720">
+  </picture>
+</h1>
 
 <p align="center">
   <b>An open-source autonomous Red Team AI agent framework for <i>authorized</i> security testing.</b>
