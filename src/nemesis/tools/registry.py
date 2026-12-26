@@ -33,6 +33,7 @@ MAX_INTENSITY = 5
 EXPLOITATION_INTENSITY = 3
 PHASES = ("recon", "exploit", "post_exploit")
 PLACEHOLDERS = frozenset({"target", "opts"})
+TARGET_KINDS = ("any", "host", "range")
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,8 @@ class Tool:
     template: str
     intensity: int = 1      # 1 (light) .. 5 (high-impact); see module docstring
     requires_exploitation: bool = False  # true for anything that acts on a vuln
+    targets: str = "any"    # any | host (one host only) | range (networks only)
+    opts: str = ""          # fills ``{opts}``
 
     def __post_init__(self) -> None:
         if not (MIN_INTENSITY <= self.intensity <= MAX_INTENSITY):
@@ -74,6 +77,22 @@ class Tool:
                 f"tool {self.name!r}: template must contain {{target}} and no "
                 "placeholder other than {opts}"
             )
+        if ("opts" in fields) != bool(self.opts):
+            raise ValueError(
+                f"tool {self.name!r}: opts and the {{opts}} placeholder need each other"
+            )
+        if self.targets not in TARGET_KINDS:
+            raise ValueError(
+                f"tool {self.name!r}: unknown targets {self.targets!r} "
+                f"(use one of: {', '.join(TARGET_KINDS)})"
+            )
+
+    def accepts(self, is_range: bool) -> bool:
+        """Whether the tool works on a range (or, if false, on a single host)."""
+        return self.targets == "any" or (self.targets == "range") == is_range
+
+    def command(self, target: str) -> str:
+        return self.template.format(target=target, opts=self.opts)
 
 
 class ToolRegistry:
@@ -90,7 +109,9 @@ class ToolRegistry:
         return sorted(self._tools.values(), key=lambda x: (x.intensity, x.phase, x.name))
 
     def for_phase(self, phase: str) -> list[Tool]:
-        return [t for t in self.all() if t.phase == phase]
+        """A phase's tools, least intrusive first and otherwise in catalog order."""
+        return sorted((t for t in self._tools.values() if t.phase == phase),
+                      key=lambda t: t.intensity)
 
     # --- RoE-aware selection ---------------------------------------------
 

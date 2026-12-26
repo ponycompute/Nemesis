@@ -79,6 +79,7 @@ class CommandRecord(BaseModel):
     output: str = ""
     reason: str = ""  # why it was blocked, if it was
     evidence: list[Evidence] = Field(default_factory=list)  # drawn from the full output
+    hosts: list[str] = Field(default_factory=list)  # live hosts seen, also from the full output
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     @property

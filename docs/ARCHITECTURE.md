@@ -90,34 +90,44 @@ messages accumulate across the run.
 
 - **Orchestrator** — owns the objective and routes to the next specialist via a
   pluggable **planner** (see below), under a hard step cap that bounds every run.
-- **Recon** — enumerates concrete in-scope hosts/CIDRs; never needs exploitation
-  authorization. Seeds `context` for later agents.
-- **Exploit** — inert unless `allow_exploitation` is true; otherwise it only
+- **Recon** — runs the catalog's recon tools on concrete in-scope hosts/CIDRs;
+  never needs exploitation authorization. Live hosts it finds in an approved range
+  are put in `context` for later checks.
+- **Exploit** — runs the catalog's exploit-phase checks; inert unless `allow_exploitation` is true; otherwise it only
   reports candidate issues for operator review.
 - **Post-exploit** — reasons about demonstrated impact; does not pivot or persist
   autonomously.
 - **Reporter** — renders findings + the full command audit log into `report.md`.
 
-## Planning (routing strategy)
+## Planning
 
-The orchestrator delegates "what runs next" to a `planner.Planner`
-(`config.planner` / `--planner`):
+A `planner.Planner` (`config.planner` / `--planner`) decides two things: which
+phase runs next, and which check runs next within a phase.
 
 - **`sequential`** (default) — deterministic pipeline: recon → exploit →
-  post-exploit → report. Predictable and fully auditable.
+  post-exploit → report, running every permitted check, least intrusive first.
+  Predictable and fully auditable.
 - **`model`** — an LLM chooses the next phase from the phases not yet completed,
   and may finish early (e.g. go straight to reporting when nothing is
-  exploitable, or when exploitation is not authorized). This is the autonomous
-  decision.
+  exploitable, or when exploitation is not authorized). Within a phase it sees the
+  results so far, picks the next check, and may end the phase. This is the
+  autonomous decision.
+
+Recon and exploit share the per-tool loop in `agents/tool_loop.py`. It builds the
+list of possible checks: each permitted catalog tool, applied to each in-scope
+target the tool accepts (its `targets` field: `any`, `host` or `range`). Hosts
+that nmap finds in a range are added for `host` tools, if they are in scope.
 
 Model planning is kept safe by construction:
 
-- The planner only **routes**; it never executes. All actions still run through
-  the specialists and the RoE-gated sandbox.
-- Each phase runs **at most once**, so the graph always terminates.
+- The planner only **picks from that list**. It never writes a command or a target,
+  so neither the model nor tool output that tries to instruct it can add one. All
+  actions still run through the specialists and the RoE-gated sandbox.
+- Each phase and each check runs **at most once**, so the graph always terminates.
 - Any invalid/unparseable model output **falls back** to the deterministic
   choice, so a misbehaving model can neither route out of bounds nor stall.
-- The orchestrator's **step cap** applies regardless of planner.
+- The **step cap** and the **command cap** (`NEMESIS_MAX_COMMANDS`, 40 by default)
+  apply regardless of planner. Checks left out are listed in the report.
 
 ## Tool catalog & intensity
 
@@ -125,6 +135,8 @@ Tools live in a YAML **catalog** (`tools/catalog.yaml`, or a file passed via
 `--catalog` / `NEMESIS_CATALOG_PATH`), so an engagement can curate its toolset
 without code changes. Each entry has a `name`, `phase`, a one-line `summary`, a
 command `template`, an **intensity** (1–5), and a `requires_exploitation` flag.
+Optional fields are `targets` (what the tool can be pointed at) and `opts` (fixed
+text for an `{opts}` placeholder).
 
 Intensity is a second, independent limit alongside scope. A tool runs only when
 **both** hold:
@@ -211,7 +223,7 @@ gate, the intensity gate, the sandbox, and the step cap identically.
 
 ## Extending Nemesis
 
-- **Add a tool:** register a `Tool` in `tools.registry` (or load a YAML catalog).
+- **Add a tool:** add an entry to a YAML catalog; agents pick it up by its phase.
   Execution still goes through the sandbox gate — no agent code changes.
 - **Rate a tool's results:** add a parser to `tools.evidence.PARSERS`. Without
   one, the tool runs but its output never raises a finding's severity.
@@ -222,9 +234,8 @@ gate, the intensity gate, the sandbox, and the step cap identically.
 
 ## Roadmap
 
-- **Model-driven planner.** _(initial version shipped — `--planner model`)_ A
-  richer loop could let the planner choose individual tools/targets iteratively,
-  still bounded by the RoE gate and step cap.
+- **Model-driven planner** that chooses phases, tools and targets iteratively,
+  bounded by the RoE gate and the caps. _(shipped — `--planner model`.)_
 - **YAML tool catalog** with per-tool intensity mapped to `max_intrusiveness`.
   _(shipped — `tools/catalog.yaml`, `--catalog`, `nemesis tools`.)_
 - **Reproducible audit report & attack-timeline replay** — the per-tool,

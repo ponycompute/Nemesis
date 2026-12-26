@@ -58,6 +58,8 @@ def _registry_from_data(data: object, source: str) -> ToolRegistry:
                 template=str(entry["template"]),
                 intensity=intensity,
                 requires_exploitation=requires_exploitation,
+                targets=str(entry.get("targets", "any")),
+                opts=str(entry.get("opts", "")),
             )
         except ValueError as exc:
             raise CatalogError(f"{source}: {exc}") from exc

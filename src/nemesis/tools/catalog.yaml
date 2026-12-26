@@ -10,6 +10,10 @@
 #                           behind the RoE's allow_exploitation). Mandatory for
 #                           every tool outside recon, and from intensity 3 up
 #   summary:                one line describing it
+#   targets:                any (default) | host | range — "host" for tools that
+#                           take one host, "range" for tools only useful on a
+#                           network. Hosts found in a range go to "host" tools
+#   opts:                   fixed text for {opts}, required if the template has it
 #   template:               command template; {target} (and optional {opts})
 #                           are filled in. Execution is still scope-gated and
 #                           sandboxed.
@@ -24,6 +28,7 @@ tools:
     phase: recon
     intensity: 1
     summary: Ping/ARP sweep to find live hosts in a subnet
+    targets: range
     template: "nmap -sn {target}"
 
   - name: port_scan
@@ -36,12 +41,14 @@ tools:
     phase: recon
     intensity: 1
     summary: Identify web server and technologies
+    targets: host
     template: "whatweb {target}"
 
   - name: tls_check
     phase: recon
     intensity: 1
     summary: Inspect TLS/SSL configuration
+    targets: host
     template: "sslscan {target}"
 
   # --- intensity 2: active recon ---
@@ -49,6 +56,8 @@ tools:
     phase: recon
     intensity: 2
     summary: Enumerate web paths/content (brute-forced)
+    targets: host
+    opts: /usr/share/dirb/wordlists/common.txt  # in the sandbox image
     template: "ffuf -u http://{target}/FUZZ -w {opts}"
 
   # --- intensity 3: vulnerability validation (needs allow_exploitation) ---
@@ -64,4 +73,5 @@ tools:
     intensity: 3
     requires_exploitation: true
     summary: Scan a web application for known issues
+    targets: host
     template: "nikto -h {target}"

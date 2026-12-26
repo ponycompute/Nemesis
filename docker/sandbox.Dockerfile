@@ -13,11 +13,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         sslscan \
         nikto \
         ffuf \
+        dirb \
         curl \
         dnsutils \
         iputils-ping \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+
+# The catalog's dir_enum tool reads this wordlist.
+RUN test -s /usr/share/dirb/wordlists/common.txt
 
 # Kali starts nmap in privileged mode, which needs raw sockets that the sandbox
 # does not have. This wrapper comes first in PATH and selects TCP connect scans.
