@@ -21,6 +21,8 @@ released yet.
   them, with confirmed and suspected issues kept apart.
 - The executive summary is compared with the audit log. Reports list every statement
   about which checks ran that the log contradicts. This adds one model call per run.
+- `nemesis-tui`, a terminal UI (Rust, Ratatui) to set up, confirm and follow a run. It
+  drives the `nemesis` CLI, so all safety gates apply.
 
 ### Changed
 

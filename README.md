@@ -142,6 +142,22 @@ cp .env.example .env            # add your model provider key(s)
    nemesis export report.json report.html timeline.csv
    ```
 
+## Terminal UI
+
+`nemesis-tui` is an optional front end for `nemesis run`, written in Rust with
+[Ratatui](https://ratatui.rs). Set the objective, model and mode on one screen,
+confirm the scope, and follow the log.
+
+```bash
+cargo install --locked --path tui    # needs Rust 1.88 or newer
+nemesis-tui                          # with the virtual environment active
+```
+
+It starts the `nemesis` command and shows what it prints, so every safety gate applies
+unchanged. Runs are dry unless you switch **Mode** to live, and you confirm the scope
+before each one. Ctrl-C stops a run; results are saved only when a run finishes.
+`nemesis-tui --help` lists the options.
+
 ## Tool catalog & intensity
 
 The agents' toolset is a YAML **catalog** (`src/nemesis/tools/catalog.yaml`, or

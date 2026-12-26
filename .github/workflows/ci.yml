@@ -44,3 +44,27 @@ jobs:
         env:
           NEMESIS_DOCKER_TESTS: "1"
         run: pytest -q tests/integration
+
+  tui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install the CLI it drives
+        run: pip install -e ..
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - name: Lint
+        run: |
+          cargo +stable fmt --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+      - name: Test against the real CLI
+        env:
+          NEMESIS_BIN: nemesis
+        run: cargo +stable test --locked -- --include-ignored

@@ -28,6 +28,7 @@ scope at every layer.
 | `nemesis.export` | Saves the engagement record (JSON) and renders it as HTML or a CSV timeline. |
 | `nemesis.attack_chain` | Links hosts, services and issues from the record, for the HTML report's graph. |
 | `nemesis.cli` | Operator entry point with the scope-confirmation gate. |
+| `tui/` | Terminal UI (Rust) that drives the CLI. |
 
 ## The RoE gate (safety core)
 
@@ -315,6 +316,20 @@ gate, the intensity gate, the sandbox, and the step cap identically.
 - `op_*` functions are unit-tested offline without the `mcp` package;
   `build_server()` is a thin wrapper that registers them (supports the `mcp`
   SDK's `MCPServer`, and `FastMCP` on older `mcp`).
+
+## Terminal UI
+
+`tui/` is a separate Rust program (Ratatui) that runs `nemesis run` as a child process.
+It holds no engagement logic of its own:
+
+- It has no way to run a tool or a shell command, only the settings `nemesis run` takes.
+- It never passes `--yes`. The CLI prints the scope it loaded and asks its question; the
+  UI shows both and passes the operator's answer on.
+- Stopping sends the CLI an interrupt, as Ctrl-C does, so the engine closes the egress
+  firewall on its way out.
+
+The UI recognizes the question by its `[y/N]:` ending. The `tui` CI job runs it against
+the real CLI, so a change to the options or the question fails there.
 
 ## Extending Nemesis
 
