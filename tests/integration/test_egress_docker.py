@@ -162,11 +162,14 @@ def test_engagement_against_a_vulnerable_server(addresses, monkeypatch):
     finally:
         docker("rm", "-f", VULNERABLE, check=False)
 
-    outcomes = {c.tool: c.outcome for c in state["commands"]}
-    assert outcomes == dict.fromkeys(
-        ["port_scan", "http_fingerprint", "tls_check", "dir_enum", "vuln_scan", "web_scan"],
-        "completed",
-    ), state["report"]
+    # Every tool completed at least once. Web tools now run per discovered
+    # endpoint (the :80 baseline plus any other HTTP port a scan found), so a
+    # tool may also have a "reached no service" run against a port it does not
+    # serve; what matters is that each tool reached the target somewhere.
+    completed = {c.tool for c in state["commands"] if c.outcome == "completed"}
+    assert completed == {
+        "port_scan", "http_fingerprint", "tls_check", "dir_enum", "vuln_scan", "web_scan"
+    }, state["report"]
     rated = [f for f in state["findings"] if f.severity != "info"]
     assert any(f.severity == "high" and "Heartbleed" in f.title for f in rated), state["report"]
     assert all(f.evidence and f.evidence.excerpt for f in rated)

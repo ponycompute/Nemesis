@@ -19,7 +19,7 @@ from ..config import Settings
 from ..llm import describe_error, make_llm
 from ..roe import RulesOfEngagement, ScopeError
 from ..state import CommandRecord, EngagementState, Finding
-from ..tools.discovery import live_hosts, reached_nothing
+from ..tools.discovery import live_hosts, reached_nothing, web_services
 from ..tools.evidence import extract_evidence
 from ..tools.registry import Tool, ToolRegistry
 from ..tools.sandbox import Sandbox
@@ -117,6 +117,7 @@ class Agent:
             output=result.output[:4000],
             evidence=extract_evidence(command, result.stdout) if executed else [],
             hosts=live_hosts(command, result.stdout) if executed else [],
+            services=web_services(command, result.stdout) if executed else [],
         )
 
     def ask(self, content: str) -> str:

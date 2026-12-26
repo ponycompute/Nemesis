@@ -6,12 +6,13 @@ import pytest
 
 from nemesis.agents import base
 from nemesis.agents.planner import Action, ModelPlanner, SequentialPlanner
+from nemesis.agents.tool_loop import endpoint_url
 from nemesis.config import load_settings
 from nemesis.graph import Engine
 from nemesis.llm import EchoLLM
 from nemesis.roe import RulesOfEngagement
 from nemesis.tools.catalog import load_default_catalog
-from nemesis.tools.discovery import live_hosts, reached_nothing
+from nemesis.tools.discovery import live_hosts, reached_nothing, web_services
 from nemesis.tools.sandbox import Sandbox, SandboxResult
 
 # The format nmap prints, with documentation addresses.
@@ -31,6 +32,18 @@ PORT   STATE  SERVICE VERSION
 Nmap scan report for 203.0.113.8
 Host is up.
 22/tcp closed ssh
+"""
+
+# A service scan: a web app on a non-standard port, a TLS web service, and a
+# non-web port that must never become a web target.
+WEB_PORTS = """Nmap scan report for 203.0.113.7
+Host is up (0.00030s latency).
+PORT     STATE SERVICE  VERSION
+22/tcp   open  ssh      OpenSSH 8.2
+80/tcp   open  http     nginx 1.18.0
+3000/tcp open  http     Node.js Express framework
+8443/tcp open  ssl/http nginx
+Nmap done: 1 IP address (1 host up) scanned in 7.21 seconds
 """
 
 
@@ -86,6 +99,74 @@ def test_live_hosts_reads_addresses_only():
     assert live_hosts("whatweb x", SWEEP) == []
 
 
+# --- web endpoints found by a service scan ---------------------------------
+
+def test_web_services_reads_http_ports_with_scheme():
+    found = web_services("nmap -sV -Pn 203.0.113.7", WEB_PORTS)
+    assert [(s.host, s.port, s.tls) for s in found] == [
+        ("203.0.113.7", 80, False),
+        ("203.0.113.7", 3000, False),
+        ("203.0.113.7", 8443, True),  # ssl/http -> https
+    ]
+    # Only nmap output is read, and only HTTP services (never the ssh port).
+    assert web_services("whatweb x", WEB_PORTS) == []
+    assert not any(s.port == 22 for s in found)
+
+
+def test_endpoint_url_omits_default_ports():
+    assert endpoint_url("h") == "http://h"
+    assert endpoint_url("h", 80) == "http://h"  # dedupes with the :80 baseline
+    assert endpoint_url("h", 3000) == "http://h:3000"
+    assert endpoint_url("h", 443, tls=True) == "https://h"
+    assert endpoint_url("h", 8443, tls=True) == "https://h:8443"
+    assert endpoint_url("https://h:8443") == "https://h:8443"
+
+
+def test_discovered_web_ports_are_tested_not_just_80(monkeypatch):
+    executed = []
+
+    def fake_exec(self, command):
+        executed.append(command)
+        return SandboxResult(command, 0, WEB_PORTS if "-sV" in command else "", "")
+
+    monkeypatch.setattr(Sandbox, "_exec", fake_exec)
+    for name in ("verify", "apply", "close"):
+        monkeypatch.setattr(f"nemesis.tools.egress.EgressGuard.{name}", lambda *a: None)
+    monkeypatch.setattr(base, "make_llm", EchoLLM)
+    Engine(make_roe(in_scope=["203.0.113.7"]), load_settings(dry_run=False)).run("obj")
+
+    # The port scan's open HTTP ports feed the web tools, across recon and exploit.
+    assert "whatweb http://203.0.113.7:3000" in executed
+    assert "nikto -h http://203.0.113.7:3000" in executed
+    assert "ffuf -u http://203.0.113.7:3000/FUZZ -w /usr/share/dirb/wordlists/common.txt" \
+        in executed
+    # A TLS web service is reached over https.
+    assert "whatweb https://203.0.113.7:8443" in executed
+    # The :80 baseline is still tested, and the ssh port never becomes a target.
+    assert "whatweb http://203.0.113.7" in executed
+    assert not any(":22" in c for c in executed)
+
+
+def test_discovered_web_port_in_a_range_uses_the_scanned_address(monkeypatch):
+    executed = []
+
+    def fake_exec(self, command):
+        executed.append(command)
+        return SandboxResult(command, 0, WEB_PORTS if "-sV" in command else "", "")
+
+    monkeypatch.setattr(Sandbox, "_exec", fake_exec)
+    for name in ("verify", "apply", "close"):
+        monkeypatch.setattr(f"nemesis.tools.egress.EgressGuard.{name}", lambda *a: None)
+    monkeypatch.setattr(base, "make_llm", EchoLLM)
+    # 203.0.113.7:3000 is found inside the range and is in scope, so it is tested;
+    # the excluded .9 and anything outside the range are not.
+    roe = make_roe(in_scope=["203.0.113.0/24"], out_of_scope=["203.0.113.9"])
+    Engine(roe, load_settings(dry_run=False)).run("obj")
+    assert "whatweb http://203.0.113.7:3000" in executed
+    assert "nikto -h http://203.0.113.7:3000" in executed
+    assert not any("203.0.113.9" in c for c in executed)
+
+
 def test_discovered_hosts_are_tested_only_if_in_scope(monkeypatch):
     executed = []
 
@@ -99,9 +180,10 @@ def test_discovered_hosts_are_tested_only_if_in_scope(monkeypatch):
     monkeypatch.setattr(base, "make_llm", EchoLLM)
     roe = make_roe(in_scope=["203.0.113.0/24"], out_of_scope=["203.0.113.9"])
     Engine(roe, load_settings(dry_run=False)).run("obj")
-    # Found in recon, and still known in the exploit phase.
-    assert "whatweb 203.0.113.7" in executed
-    assert "nikto -h 203.0.113.7" in executed
+    # Found in recon, and still known in the exploit phase. Web tools take a URL
+    # so a non-standard port can be reached; with no port found, the :80 baseline.
+    assert "whatweb http://203.0.113.7" in executed
+    assert "nikto -h http://203.0.113.7" in executed
     # 203.0.113.9 is excluded and 198.51.100.4 was never in scope.
     assert not any(h in c for c in executed for h in ("evil.test", "198.51.100.4"))
     assert not any(c.split()[-1] == "203.0.113.9" for c in executed)
@@ -159,7 +241,7 @@ def test_model_sees_results_and_can_end_the_phase_early():
     recon.planner.llm = llm
     update = recon.act({"objective": "obj"})
     assert [c.tool for c in update["commands"]] == ["http_fingerprint"]
-    assert "whatweb a.example.com" in llm.prompts[1]
+    assert "whatweb http://a.example.com" in llm.prompts[1]
     assert "http_fingerprint" not in llm.prompts[1].split("Available checks:")[1]
     assert "the planner ended the phase" in update["findings"][-1].detail
 

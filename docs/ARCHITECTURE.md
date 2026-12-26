@@ -92,7 +92,9 @@ messages accumulate across the run.
   pluggable **planner** (see below), under a hard step cap that bounds every run.
 - **Recon** — runs the catalog's recon tools on concrete in-scope hosts/CIDRs;
   never needs exploitation authorization. Live hosts it finds in an approved range
-  are put in `context` for later checks.
+  are put in `context` for later checks, and so are the HTTP(S) services a port
+  scan reports: web tools (`web: true`) run against each discovered endpoint as a
+  URL, so a web app on any port — not only `:80` — is tested (see "Web endpoints").
 - **Exploit** — runs the catalog's exploit-phase checks; inert unless `allow_exploitation` is true; otherwise it only
   reports candidate issues for operator review.
 - **Post-exploit** — reasons about demonstrated impact; does not pivot or persist
@@ -136,8 +138,8 @@ Tools live in a YAML **catalog** (`tools/catalog.yaml`, or a file passed via
 `--catalog` / `NEMESIS_CATALOG_PATH`), so an engagement can curate its toolset
 without code changes. Each entry has a `name`, `phase`, a one-line `summary`, a
 command `template`, an **intensity** (1–5), and a `requires_exploitation` flag.
-Optional fields are `targets` (what the tool can be pointed at) and `opts` (fixed
-text for an `{opts}` placeholder).
+Optional fields are `targets` (what the tool can be pointed at), `opts` (fixed
+text for an `{opts}` placeholder), and `web` (an HTTP tool; see "Web endpoints").
 
 Intensity is a second, independent limit alongside scope. A tool runs only when
 **both** hold:
@@ -154,6 +156,20 @@ that executes, and the RoE scope check is unchanged.
 
 Scale: `1` light recon · `2` active recon · `3` vulnerability validation ·
 `4` exploitation · `5` high-impact. Inspect it with `nemesis tools [--roe …]`.
+
+### Web endpoints
+
+A tool marked `web: true` (e.g. `http_fingerprint`, `dir_enum`, `web_scan`)
+targets one web service, so its `{target}` is a **URL** — scheme, host and port.
+Each host's endpoints are the port-80 baseline (`http://host`) plus every HTTP(S)
+service a port scan reported on it: a `3000/tcp open http` line becomes
+`http://host:3000`, an `ssl/http` service becomes `https://host:8443`. The web
+tools then run once per endpoint, so an app on a non-standard port is tested
+instead of missed. Discovery stays conservative — only addresses from scan
+output are used, never reverse-DNS names, and only the `http`-labelled ports —
+and every resulting command still passes the unchanged scope and egress gates.
+`tool_loop.endpoint_url` builds the URLs and drops default ports so the baseline
+and a discovered `:80` are not tested twice.
 
 ## Evidence and severity
 
