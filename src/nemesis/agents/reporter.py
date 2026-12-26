@@ -90,6 +90,7 @@ class ReporterAgent(Agent):
         )
         return {
             "report": report,
+            "summary": narrative,
             "phase": "done",
             "messages": [{"role": self.role, "content": "Report generated."}],
         }

@@ -110,7 +110,13 @@ cp .env.example .env            # add your model provider key(s)
    ```bash
    docker compose -f docker/docker-compose.yml up -d --build
    nemesis run --roe roe.yaml --objective "Map the staging web tier"
-   # → writes report.md
+   # → writes report.md, and the full record to report.json
+   ```
+
+5. **Export the results to share** (reads the record; runs nothing):
+
+   ```bash
+   nemesis export report.json report.html timeline.csv
    ```
 
 ## Tool catalog & intensity
@@ -129,6 +135,21 @@ nemesis tools --roe roe.yaml       # show only what this RoE permits
 Every command in the report's **attack timeline** and audit log is tagged with
 the tool and its intensity, so an engagement is reproducible: you can see which
 tool ran, when, and how intrusive it was.
+
+## Sharing results
+
+`nemesis run` saves the complete engagement as JSON next to the report.
+`nemesis export` turns that record into files to share, as often as you like:
+
+| File | For | Contents |
+|------|-----|----------|
+| `report.json` | Archiving, other tools | Everything, including the first 4,000 characters of each tool's raw output. |
+| `*.html` | People | Findings with evidence, scope and timeline in one file. Print it to get a PDF. |
+| `*.csv` | Defenders | The attack timeline, one row per command, to line up with their logs. Has the columns [Timesketch](https://timesketch.org/) imports. |
+
+**Check before you share.** The exports leave raw tool output out, but they still
+name targets, the operator and the RoE notes, and findings quote their evidence.
+Treat `report.json` as confidential.
 
 ## MCP server (drive Nemesis from Claude Code / Codex)
 
@@ -215,8 +236,7 @@ planning (`nemesis run … --planner model`) lets an LLM pick the next phase and
 next check from the permitted ones, and finish early. By default every permitted
 check runs, in a fixed order.
 The MCP server (`nemesis mcp serve`) lets other agents drive Nemesis with all
-gates enforced. Near-term: a reproducible
-audit-report/timeline exporter, and a Neo4j attack-chain graph.
+gates enforced. Near-term: a Neo4j attack-chain graph.
 
 ## License
 

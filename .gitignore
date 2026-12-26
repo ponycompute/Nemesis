@@ -2,6 +2,9 @@
 .env
 roe.yaml
 report*.md
+report*.json
+report*.html
+timeline*.csv
 
 # Python
 __pycache__/
