@@ -1,0 +1,28 @@
+# Changelog
+
+Notable changes to this project. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No version has been
+released yet.
+
+## [Unreleased]
+
+### Added
+
+- Autonomous engagement engine with recon, exploit, post-exploit and reporter
+  agents, plus an equivalent LangGraph `StateGraph` (#1).
+- Model-driven planner that picks phases and individual checks (#2, #10).
+- YAML tool catalog with intensity grades and an attack timeline (#3).
+- Egress firewall that confines the sandbox to in-scope addresses (#5).
+- MCP server that exposes Nemesis through the same safety gates (#7).
+- Web checks on any port where a service scan finds HTTP (#12).
+
+### Changed
+
+- Findings are rated from what tools report, not from what the RoE permits (#8).
+
+### Fixed
+
+- Scope gate gaps for ranges, option values and extra targets (#4).
+- `nmap` inside the confined sandbox (#6).
+- Mistyped RoE files and unsafe catalog entries are refused (#9).
+- Problems found by a full engagement against lab targets (#11).

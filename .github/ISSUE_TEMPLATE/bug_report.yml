@@ -1,0 +1,30 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Scope gate or sandbox bypass?** Do not file it here. Report it privately (see SECURITY.md).
+        Remove real hostnames, IPs, credentials and engagement data from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you expect, and what did you get instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Commands, a redacted roe.yaml and relevant output.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: Nemesis commit, Python version, OS, Docker version, model
+    validations:
+      required: true

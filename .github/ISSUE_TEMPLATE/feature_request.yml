@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an improvement or a new catalog tool
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do during an authorized engagement?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety considerations
+      description: How does this stay within the RoE, scope and intensity gates?

@@ -1,6 +1,29 @@
-# Nemesis
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="Nemesis: autonomous red team agents that stay inside the Rules of Engagement" width="100%">
+</p>
 
-**An open-source autonomous Red Team AI agent framework for _authorized_ security testing.**
+<h1 align="center">Nemesis</h1>
+
+<p align="center">
+  <b>An open-source autonomous Red Team AI agent framework for <i>authorized</i> security testing.</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ponycompute/Nemesis/actions/workflows/ci.yml"><img src="https://github.com/ponycompute/Nemesis/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-blue.svg" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/status-alpha-orange.svg" alt="Status: alpha">
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs welcome"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="#mcp-server-drive-nemesis-from-claude-code--codex">MCP server</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
 
 Nemesis orchestrates a team of LLM-driven specialist agents (reconnaissance,
 exploitation, post-exploitation, reporting) to carry out a security engagement
@@ -46,21 +69,20 @@ safety controls in the architecture itself, not in a disclaimer:
 
 ## Architecture at a glance
 
-```
-            ┌───────────────┐
- objective ─▶│ Orchestrator  │  owns the objective, sequences the phases
-            └──────┬────────┘
-       ┌───────────┼─────────────┬──────────────┐
-       ▼           ▼             ▼              ▼
-   ┌───────┐  ┌─────────┐  ┌────────────┐  ┌──────────┐
-   │ Recon │  │ Exploit │  │PostExploit │  │ Reporter │
-   └───┬───┘  └────┬────┘  └─────┬──────┘  └────┬─────┘
-       └───────────┴─────────────┴──────────────┘
-                         │ every action
-                         ▼
-              ┌────────────────────────┐
-              │  RoE gate + Sandbox     │  scope check → audit → run
-              └────────────────────────┘
+```mermaid
+flowchart TD
+    O([objective]) --> Orch["Orchestrator<br/>sequences the phases"]
+    Orch --> Recon
+    Orch --> Exploit
+    Orch --> Post[PostExploit]
+    Orch --> Rep[Reporter]
+    Recon -- every command --> Gate{"RoE gate<br/>scope check"}
+    Exploit -- every command --> Gate
+    Post -- every command --> Gate
+    Gate -- allowed --> Box["Sandbox<br/>egress firewall"]
+    Gate -- refused --> Log[("Audit log")]
+    Box --> Log
+    Log --> Rep
 ```
 
 - **Models** are provider-agnostic via [LiteLLM](https://docs.litellm.ai/)
@@ -237,6 +259,15 @@ next check from the permitted ones, and finish early. By default every permitted
 check runs, in a fixed order.
 The MCP server (`nemesis mcp serve`) lets other agents drive Nemesis with all
 gates enforced. Near-term: a Neo4j attack-chain graph.
+
+## Contributing
+
+Bug reports, new catalog tools and fixes are welcome. Start with
+[CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+Changes reach `main` through a pull request with passing CI.
+
+Found a way around the scope gate or the sandbox? Please report it privately, as
+described in [SECURITY.md](SECURITY.md).
 
 ## License
 

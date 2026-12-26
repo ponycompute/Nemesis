@@ -44,6 +44,8 @@ nemesis-mcp = "nemesis.mcp_server:main"
 [project.urls]
 Homepage = "https://github.com/ponycompute/Nemesis"
 Repository = "https://github.com/ponycompute/Nemesis"
+Issues = "https://github.com/ponycompute/Nemesis/issues"
+Changelog = "https://github.com/ponycompute/Nemesis/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["hatchling"]
