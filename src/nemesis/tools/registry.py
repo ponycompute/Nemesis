@@ -47,6 +47,7 @@ class Tool:
     requires_exploitation: bool = False  # true for anything that acts on a vuln
     targets: str = "any"    # any | host (one host only) | range (networks only)
     opts: str = ""          # fills ``{opts}``
+    web: bool = False       # an HTTP tool: runs per web endpoint (host:port), not bare host
 
     def __post_init__(self) -> None:
         if not (MIN_INTENSITY <= self.intensity <= MAX_INTENSITY):
@@ -86,6 +87,10 @@ class Tool:
                 f"tool {self.name!r}: unknown targets {self.targets!r} "
                 f"(use one of: {', '.join(TARGET_KINDS)})"
             )
+        # A web tool is pointed at one web endpoint (host:port), so it cannot be
+        # a range tool. It is handed a URL, so its template must build one.
+        if self.web and self.targets == "range":
+            raise ValueError(f"tool {self.name!r}: a web tool cannot have targets: range")
 
     def accepts(self, is_range: bool) -> bool:
         """Whether the tool works on a range (or, if false, on a single host)."""

@@ -13,6 +13,10 @@
 #   targets:                any (default) | host | range — "host" for tools that
 #                           take one host, "range" for tools only useful on a
 #                           network. Hosts found in a range go to "host" tools
+#   web:                    true for an HTTP tool. It is run once per discovered
+#                           web endpoint, and {target} is a URL (scheme, host and
+#                           port), so apps on any port — not just 80 — are tested.
+#                           A service scan's open HTTP ports feed these tools
 #   opts:                   fixed text for {opts}, required if the template has it
 #   template:               command template; {target} (and optional {opts})
 #                           are filled in. Execution is still scope-gated and
@@ -42,6 +46,7 @@ tools:
     intensity: 1
     summary: Identify web server and technologies
     targets: host
+    web: true
     template: "whatweb {target}"
 
   - name: tls_check
@@ -57,8 +62,9 @@ tools:
     intensity: 2
     summary: Enumerate web paths/content (brute-forced)
     targets: host
+    web: true
     opts: /usr/share/dirb/wordlists/common.txt  # in the sandbox image
-    template: "ffuf -u http://{target}/FUZZ -w {opts}"
+    template: "ffuf -u {target}/FUZZ -w {opts}"
 
   # --- intensity 3: vulnerability validation (needs allow_exploitation) ---
   - name: vuln_scan
@@ -74,4 +80,5 @@ tools:
     requires_exploitation: true
     summary: Scan a web application for known issues
     targets: host
+    web: true
     template: "nikto -h {target}"
