@@ -15,6 +15,8 @@ released yet.
 - Egress firewall that confines the sandbox to in-scope addresses (#5).
 - MCP server that exposes Nemesis through the same safety gates (#7).
 - Web checks on any port where a service scan finds HTTP (#12).
+- Saved engagement records, exported as HTML reports and CSV timelines with
+  `nemesis export` (#13).
 
 ### Changed
 
