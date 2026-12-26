@@ -80,6 +80,15 @@ def test_run_defaults_to_dry_run(ctx):
     assert "Nemesis Engagement Report" in result["report"]
 
 
+def test_client_cannot_turn_off_the_operators_dry_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEMESIS_DRY_RUN", "true")
+    path = tmp_path / "roe.yaml"
+    path.write_text(ROE_YAML)
+    result = op_run(NemesisContext.load(roe_path=str(path)), "obj", dry_run=False)
+    assert result["dry_run"] is True
+    assert result["commands_executed"] == 0
+
+
 def test_run_explicit_dry_run_flag(ctx):
     result = op_run(ctx, "obj", dry_run=True)
     assert result["dry_run"] is True

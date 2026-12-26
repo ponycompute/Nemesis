@@ -15,8 +15,17 @@ the value of an option listed in :data:`VALUE_OPTIONS`. An argument it does not
 understand is therefore refused, not ignored. Operators extend that table for
 their own tooling.
 
-This checks what a command names. Where its packets may go is limited separately,
-by the per-command firewall policy in :mod:`nemesis.tools.egress`.
+This is the default path. Opt-in **attack mode** (``Settings.attack_mode`` plus
+an RoE with ``allow_exploitation: true`` and ``max_intrusiveness >= 4``) also
+allows :meth:`Sandbox.run_shell`, which passes one free-form command to
+``/bin/sh -c`` inside the same unprivileged container. Because a shell command
+cannot be target-parsed, its scope boundary is the whole approved scope opened
+in the egress firewall (minus exclusions) for the duration of that command;
+every call is still audited, capped and gated.
+
+The default gate checks what a command names. Where its packets may go is
+limited separately, by the per-command firewall policy in
+:mod:`nemesis.tools.egress`.
 """
 
 from __future__ import annotations
@@ -71,6 +80,12 @@ _WRAPPERS = frozenset({
 
 _KILL_AFTER = 5  # seconds a tool gets to stop once its time is up
 _TIMED_OUT = (124, 137)  # exit codes of timeout(1), 137 if it had to kill the tool
+
+# A free shell accepts commands whose targets cannot be parsed from argv, so it
+# needs explicit attack authorization and relies on the egress firewall for the
+# scope boundary. This is the same intensity grade as exploitation.
+SHELL_TOOL = "free_shell"
+ATTACK_MIN_INTENSITY = 4
 
 
 class _Unverifiable(Exception):
@@ -127,6 +142,17 @@ def plain_text(raw: bytes) -> str:
     return "\n".join(line.rstrip("\r").rsplit("\r", 1)[-1] for line in lines)
 
 
+def clip(text: str, limit: int) -> str:
+    """``text`` in at most ``limit`` characters: its start and end, cut in the middle."""
+    if len(text) <= limit:
+        return text
+    marker = f"\n[... cut: {len(text)} characters in all ...]\n"
+    tail = (limit - len(marker)) // 2
+    if tail < 1:
+        return text[:limit]
+    return text[: limit - len(marker) - tail] + marker + text[-tail:]
+
+
 @dataclass
 class SandboxResult:
     command: str
@@ -177,6 +203,55 @@ class Sandbox:
                 return False, f"target {t!r} is out of scope"
         return True, "in scope"
 
+    # --- free shell (opt-in attack mode) ---------------------------------
+
+    def check_shell(self, command: str) -> tuple[bool, str]:
+        """Whether attack mode permits a free-shell command at all.
+
+        There is no per-command target parsing here: the whole approved scope is
+        opened in the egress firewall instead. Authorization is still required
+        from both Settings (``attack_mode``) and the RoE (exploitation plus
+        intensity 4).
+        """
+        if not command.strip():
+            return False, "empty shell command (default-deny)"
+        if not self.settings.attack_mode:
+            return False, "free shell is disabled (enable attack_mode / --attack)"
+        if not self.roe.allow_exploitation:
+            return False, "free shell requires allow_exploitation: true in the RoE"
+        if self.roe.max_intrusiveness < ATTACK_MIN_INTENSITY:
+            return False, (
+                f"free shell requires max_intrusiveness >= {ATTACK_MIN_INTENSITY} "
+                f"(RoE is {self.roe.max_intrusiveness})"
+            )
+        return True, "attack mode authorized; egress firewall confines the scope"
+
+    def run_shell(self, command: str, offline: bool = False) -> SandboxResult:
+        """Execute ``command`` through ``/bin/sh -c`` inside the sandbox.
+
+        Only available in opt-in attack mode with an RoE that allows
+        exploitation at intensity 4 or above. Because the command is free-form,
+        the egress firewall opens every address in the approved scope (minus
+        exclusions) for the duration of the call, and denies everything else.
+        With ``offline`` it stays closed, which shows what the command prints
+        without any help from a target.
+        """
+        allowed, reason = self.check_shell(command)
+        if not allowed:
+            raise ScopeError(f"Refused shell command (reason: {reason}): {command}")
+
+        if self.settings.dry_run:
+            return SandboxResult(command, 0, f"[dry-run] {command}", "")
+
+        policy = EgressPolicy() if offline else EgressPolicy.for_scope(self.roe)
+        self.egress.verify()
+        try:
+            self.egress.apply(policy)
+            return self._exec_shell(command)
+        finally:
+            with contextlib.suppress(EgressError):
+                self.egress.close()
+
     # --- execution -------------------------------------------------------
 
     def run(self, command: str) -> SandboxResult:
@@ -213,6 +288,18 @@ class Sandbox:
             "timeout", f"--kill-after={_KILL_AFTER}", str(limit),
             *shlex.split(command),
         ]
+        return self._run(command, docker_cmd, limit)
+
+    def _exec_shell(self, command: str) -> SandboxResult:
+        limit = self.settings.command_timeout
+        docker_cmd = [
+            "docker", "exec", self.settings.sandbox_container,
+            "timeout", f"--kill-after={_KILL_AFTER}", str(limit),
+            "/bin/sh", "-c", command,
+        ]
+        return self._run(command, docker_cmd, limit)
+
+    def _run(self, command: str, docker_cmd: list[str], limit: int) -> SandboxResult:
         try:
             proc = subprocess.run(
                 docker_cmd,

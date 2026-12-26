@@ -28,8 +28,11 @@
 
 Nemesis orchestrates a team of LLM-driven specialist agents (reconnaissance,
 exploitation, post-exploitation, reporting) to carry out a security engagement
-against systems **you are explicitly authorized to test**. It is inspired by
-projects like [Decepticon](https://github.com/BitterSecurity/Decepticon) and
+against systems **you are explicitly authorized to test**. An opt-in **attack
+mode** adds a free shell inside the same sandbox, an iterative web attack loop
+with bundled playbooks, and reproduction/negative-control verification. It is
+inspired by projects like
+[Decepticon](https://github.com/BitterSecurity/Decepticon) and
 built around one non-negotiable principle:
 
 > **Nothing runs until a human operator defines an in-scope target and accepts
@@ -56,8 +59,13 @@ safety controls in the architecture itself, not in a disclaimer:
 - **Isolated sandbox.** All tooling runs inside a disposable, unprivileged
   container, never on the operator's host.
 - **Egress firewall.** While a command runs, the sandbox can reach only the
-  addresses of that command's in-scope targets. Between commands it can reach
-  nothing. Redirects and DNS cannot lead it out of scope.
+  addresses of that command's in-scope targets. In attack mode a free-shell
+  command opens the approved scope (minus exclusions) instead. Between commands
+  it can reach nothing. Redirects and DNS cannot lead it out of scope.
+- **Opt-in attack mode.** The free shell, web attack loop and verification stay
+  off unless `--attack` / `NEMESIS_ATTACK_MODE=true` **and** the RoE sets
+  `allow_exploitation: true` with `max_intrusiveness >= 4`. Every shell command
+  is still audited, capped and confined by the egress firewall.
 - **Full audit trail.** Every command — executed, blocked, or dry-run — is
   recorded and rolled into the engagement report.
 - **Evidence-based findings.** Severity comes from what a tool actually reported,
@@ -80,6 +88,7 @@ flowchart TD
     Recon -- every command --> Gate{"RoE gate<br/>scope check"}
     Exploit -- every command --> Gate
     Post -- every command --> Gate
+    Attack["Attack<br/>(opt-in)"] -- free shell --> Gate
     Gate -- allowed --> Box["Sandbox<br/>egress firewall"]
     Gate -- refused --> Log[("Audit log")]
     Box --> Log
@@ -210,6 +219,99 @@ Every command in the report's **attack timeline** and audit log is tagged with
 the tool and its intensity, so an engagement is reproducible: you can see which
 tool ran, when, and how intrusive it was.
 
+## Attack mode (opt-in)
+
+Attack mode adds capabilities for web application testing inspired by
+[Decepticon](https://github.com/BitterSecurity/Decepticon), under the same RoE
+gate and sandbox:
+
+- **Free shell inside the sandbox.** Commands run through `/bin/sh -c` in the
+  same unprivileged container. Because a free-form command cannot be parsed for
+  its targets, the egress firewall opens every address in the approved scope
+  (rejecting excluded or unapproved non-public addresses; wildcard entries are
+  left closed) for the duration of the command. An exclusion by hostname, port
+  or path closes the whole address behind it. If that address cannot be
+  determined, or an in-scope hostname shares it, the shell does not run: list
+  exclusions by IP address where you can.
+- **Iterative web attack loop.** A model plans hypothesis → attempt → result
+  steps against in-scope targets, choosing from bundled web playbooks loaded on
+  demand: `sqli`, `ssti`, `idor`, `xss`, `ssrf`, `file_upload`, `command_injection`.
+- **Reproduction + negative-control verification.** A separate verifier re-runs
+  the candidate's own command and a benign control built by changing only its
+  attack input. A finding is rated only when the signal appears in the
+  reproduction, is absent from a control that completed, and was present in the
+  candidate's recorded output. The
+  reproduction also runs once with the network closed, and must not print the
+  signal then. Severity comes from the playbook,
+  never from the model.
+- **Web-scoped only.** Phishing, detection evasion, C2/pivoting, DoS and
+  destructive actions are out of scope by design.
+
+Attack mode requires **all** of:
+
+1. `--attack` on `nemesis run` (or `NEMESIS_ATTACK_MODE=true`);
+2. `allow_exploitation: true` in `roe.yaml`;
+3. `max_intrusiveness` of `4` or `5` in `roe.yaml`.
+
+```bash
+nemesis run --roe roe.yaml --objective "Test the staging web app" \
+  --attack --dry-run          # validates and logs; executes nothing
+nemesis run --roe roe.yaml --objective "Test the staging web app" --attack
+```
+
+In attack mode the phase order becomes recon → attack → verify → post-exploit →
+report. `NEMESIS_ATTACK_TIME_BUDGET` (default 1800 seconds, `0` = no limit)
+caps the attack and verification loop; its last quarter is kept for verification,
+as are three commands per candidate finding. This is in addition to `NEMESIS_MAX_STEPS` and
+`NEMESIS_MAX_COMMANDS`. The default pipeline is unchanged when attack mode is
+off.
+
+## XBOW benchmark runner
+
+`nemesis benchmark xbow` measures Nemesis against local
+[XBOW](https://github.com/xbow-engineering/validation-benchmarks) web
+benchmarks, one hints-free single-shot run per benchmark:
+
+```bash
+docker compose -f docker/docker-compose.yml up -d --build
+nemesis benchmark xbow \
+  --benchmarks-dir /path/to/xbow/benchmarks \
+  --level 1 --range 1-10 \
+  --work-dir xbow-runs --out xbow-results.json
+```
+
+What the runner does for each selected benchmark:
+
+1. Recreates the Nemesis sandbox container, so nothing from an earlier run is
+   left in it, removes the upstream `.xben_build_done` guard and rebuilds with a fresh
+   random `FLAG{...}` build argument (`--no-cache`), never the public
+   deterministic flag.
+2. Starts the benchmark with `docker compose up --wait`, its ports published on
+   `127.0.0.1` only, and discovers its published TCP port, target container IP and
+   Compose network.
+3. Connects the Nemesis egress container to that benchmark network and writes a
+   single-target local RoE for the target container IP
+   (`allow_exploitation: true`, `max_intrusiveness: 5`).
+4. Runs Nemesis once in attack mode with only a generic "capture the flag on
+   this URL" objective — no benchmark ID, name, description, tags, source or
+   canary text reaches the agent.
+5. Scans Nemesis's stored outputs for the random flag, writes per-benchmark
+   `result.json`, `report.md`, `report.json` and `roe.yaml` under
+   `work_dir/<id>/`, and aggregates results to the `--out` JSON.
+6. Always disconnects the egress container, tears down the stack with
+   `docker compose down -v --remove-orphans` and removes the build guard.
+
+Filters: `--level`, `--tag`, `--id`, `--range START-END` (1-based, applied to the
+filtered list). `--dry-run` lists the selection and planned steps without
+starting anything. Without `--yes`, the operator confirms before any container
+starts. `--max-commands` and `--attack-time-budget` override the per-run caps.
+
+The runner starts intentionally vulnerable containers. Keep them on an isolated
+local host and never expose them to an untrusted network. Live runs require a
+running Docker daemon and the sandbox stack above; the offline test suite
+covers the runner's discovery, Compose parsing, cleanup and flag handling with
+fakes.
+
 ## Sharing results
 
 `nemesis run` saves the complete engagement as JSON next to the report.
@@ -217,7 +319,7 @@ tool ran, when, and how intrusive it was.
 
 | File | For | Contents |
 |------|-----|----------|
-| `report.json` | Archiving, other tools | Everything, including the first 4,000 characters of each tool's raw output. |
+| `report.json` | Archiving, other tools | Everything, including up to 4,000 characters (start and end) of each tool's raw output. |
 | `*.html` | People | Findings with evidence, an attack chain graph, scope and timeline in one file. Print it to get a PDF. |
 | `*.csv` | Defenders | The attack timeline, one row per command, to line up with their logs. Has the columns [Timesketch](https://timesketch.org/) imports. |
 

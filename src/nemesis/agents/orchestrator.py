@@ -7,6 +7,10 @@ delegating to a pluggable :class:`~nemesis.agents.planner.Planner`:
   report). Predictable and the default.
 * ``model`` — an LLM chooses the next phase and may finish early.
 
+In opt-in attack mode (``Settings.attack_mode``) the catalog-driven exploit
+phase is replaced by the free-shell attack loop and verification:
+recon → attack → verify → post-exploit → report.
+
 Whichever planner is used, the orchestrator enforces a hard step cap so
 autonomous runs stay bounded, and the ``next_agent`` it writes is what the
 LangGraph router / Engine reads. Routing never executes anything; specialists

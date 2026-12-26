@@ -35,14 +35,29 @@ from ..state import CommandRecord, EngagementState
 from ..tools.registry import Tool
 
 # The ordered phases and the context flag that marks each one complete.
-PHASE_FLAGS: list[tuple[str, str]] = [
+DEFAULT_PHASES: list[tuple[str, str]] = [
     ("recon", "recon_done"),
     ("exploit", "exploit_done"),
     ("post_exploit", "post_exploit_done"),
 ]
+# Opt-in attack mode replaces the catalog exploit phase with the free-shell
+# attack loop and the separate reproduction/control verification phase.
+ATTACK_PHASES: list[tuple[str, str]] = [
+    ("recon", "recon_done"),
+    ("attack", "attack_done"),
+    ("verify", "verify_done"),
+    ("post_exploit", "post_exploit_done"),
+]
+PHASE_FLAGS = DEFAULT_PHASES
 
 # Agents the planner is allowed to route to. "reporter" always ends the run.
 VALID_CHOICES = {"recon", "exploit", "post_exploit", "reporter"}
+ATTACK_VALID_CHOICES = {"recon", "attack", "verify", "post_exploit", "reporter"}
+
+
+def _remaining_phases(state: EngagementState, phases: list[tuple[str, str]]) -> list[str]:
+    ctx = state.get("context", {})
+    return [phase for phase, flag in phases if not ctx.get(flag)]
 
 
 # How much a model is shown when it picks a check.
@@ -101,6 +116,14 @@ class Planner:
 class SequentialPlanner(Planner):
     """Deterministic: run the next not-yet-done phase, else report."""
 
+    def __init__(self, attack_mode: bool = False) -> None:
+        super().__init__()
+        self.attack_mode = attack_mode
+        self.phases = ATTACK_PHASES if attack_mode else DEFAULT_PHASES
+
+    def _remaining(self, state: EngagementState) -> list[str]:
+        return _remaining_phases(state, self.phases)
+
     def choose_next(self, state: EngagementState) -> str:
         remaining = self._remaining(state)
         return remaining[0] if remaining else "reporter"
@@ -123,7 +146,13 @@ class ModelPlanner(Planner):
         self.roe = roe
         self.settings = settings
         self.llm = llm or make_llm("orchestrator", settings)
-        self._fallback = SequentialPlanner()
+        self.attack_mode = settings.attack_mode
+        self.phases = ATTACK_PHASES if self.attack_mode else DEFAULT_PHASES
+        self.valid_choices = ATTACK_VALID_CHOICES if self.attack_mode else VALID_CHOICES
+        self._fallback = SequentialPlanner(self.attack_mode)
+
+    def _remaining(self, state: EngagementState) -> list[str]:
+        return _remaining_phases(state, self.phases)
 
     def _system(self) -> str:
         return (
@@ -153,7 +182,7 @@ class ModelPlanner(Planner):
             f"Approved scope: {', '.join(self.roe.in_scope)}\n"
             f"Exploitation authorized: {self.roe.allow_exploitation}\n"
             f"Phases already completed: "
-            f"{[p for p, _ in PHASE_FLAGS if p not in remaining] or '(none)'}\n"
+            f"{[p for p, _ in self.phases if p not in remaining] or '(none)'}\n"
             f"Findings so far:\n{recent}\n\n"
             f"<tool_output>\n{results}\n</tool_output>\n\n"
             f"Choose the next step. Valid values for \"next\": {choices}"
@@ -244,7 +273,7 @@ class ModelPlanner(Planner):
         if nxt in ("report", "reporter", "done"):
             return "reporter"
         # A phase is only valid if it is offered (i.e. not already completed).
-        if nxt in remaining and nxt in VALID_CHOICES:
+        if nxt in remaining and nxt in VALID_CHOICES | {"attack", "verify"}:
             return nxt
         return None
 
@@ -254,4 +283,4 @@ def make_planner(
 ) -> Planner:
     if settings.planner == "model":
         return ModelPlanner(roe, settings, llm)
-    return SequentialPlanner()
+    return SequentialPlanner(settings.attack_mode)

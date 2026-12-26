@@ -17,6 +17,7 @@ from __future__ import annotations
 import fnmatch
 import ipaddress
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -88,6 +89,22 @@ def _parse_network(text: str) -> IPNetwork | None:
             (net.network_address.ipv4_mapped, net.prefixlen - 96), strict=False
         )
     return net
+
+
+def subtract_networks(
+    networks: Iterable[IPNetwork], excluded: Iterable[IPNetwork]
+) -> list[IPNetwork]:
+    """``networks`` without any address in ``excluded``."""
+    remaining = list(networks)
+    for gone in excluded:
+        kept: list[IPNetwork] = []
+        for net in remaining:
+            if net.version != gone.version or not net.overlaps(gone):
+                kept.append(net)
+            elif gone.subnet_of(net):
+                kept.extend(net.address_exclude(gone))
+        remaining = kept
+    return remaining
 
 
 # The RoE is the authorization record, so a value of the wrong type is refused
@@ -202,18 +219,8 @@ class RulesOfEngagement:
         parsed = Target.parse(entry)
         if parsed is None or parsed.net is None:
             return [entry]
-        remaining = [parsed.net]
-        for pattern in self.out_of_scope:
-            excluded = _parse_network(pattern.strip().lower())
-            if excluded is None:
-                continue
-            kept: list[IPNetwork] = []
-            for net in remaining:
-                if net.version != excluded.version or not net.overlaps(excluded):
-                    kept.append(net)
-                elif excluded.subnet_of(net):
-                    kept.extend(net.address_exclude(excluded))
-            remaining = kept
+        excluded = (_parse_network(p.strip().lower()) for p in self.out_of_scope)
+        remaining = subtract_networks([parsed.net], (n for n in excluded if n is not None))
         if remaining == [parsed.net]:
             return [entry]
         return [str(net) for net in sorted(remaining)]

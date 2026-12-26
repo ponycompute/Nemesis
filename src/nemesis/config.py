@@ -41,14 +41,18 @@ MODEL_PROFILES: dict[Profile, dict[str, str]] = {
         "orchestrator": _STRONG,
         "recon": _CHEAP,
         "exploit": _STRONG,
+        "attack": _STRONG,
+        "verify": _STRONG,
         "post_exploit": _STRONG,
         "reporter": _STRONG,
         "default": _STRONG,
     },
     Profile.MAX: {role: _STRONG for role in
-                  ("orchestrator", "recon", "exploit", "post_exploit", "reporter", "default")},
+                  ("orchestrator", "recon", "exploit", "attack", "verify", "post_exploit",
+                   "reporter", "default")},
     Profile.TEST: {role: _CHEAP for role in
-                   ("orchestrator", "recon", "exploit", "post_exploit", "reporter", "default")},
+                   ("orchestrator", "recon", "exploit", "attack", "verify", "post_exploit",
+                    "reporter", "default")},
 }
 
 
@@ -78,9 +82,19 @@ class Settings(BaseSettings):
     # Orchestration guardrails
     max_steps: int = 40         # hard cap on autonomous agent steps per objective
     max_commands: int = 40      # hard cap on commands per objective
+    # Stored per command, as its start and end (evidence is still read in full).
+    max_output_chars: int = 4000
     # Planning strategy: "sequential" (deterministic: every permitted check) or
     # "model" (LLM chooses the next phase and check, bounded by the RoE gate and caps).
     planner: Literal["sequential", "model"] = "sequential"
+
+    # Opt-in attack mode: a free shell inside the sandbox and an iterative web
+    # attack loop. It still needs an RoE with allow_exploitation: true and
+    # max_intrusiveness >= 4; the scope is enforced by the egress firewall.
+    attack_mode: bool = False
+    # Wall-clock seconds for the attack loop and verification (0 = no time limit).
+    # The last quarter is kept for verification.
+    attack_time_budget: int = 1800
 
     # Sampling temperature. None => not sent, because many models refuse the parameter.
     temperature: float | None = None
@@ -119,8 +133,12 @@ class Settings(BaseSettings):
 
 
 def load_settings(**overrides) -> Settings:
+    """Settings from the environment, with ``overrides`` on top.
+
+    An override of None means "not given", so it never hides an environment value.
+    """
     try:
-        return Settings(**overrides)
+        return Settings(**{key: value for key, value in overrides.items() if value is not None})
     except ValidationError as exc:
         # Not str(exc), which quotes the values, a key included.
         raise SettingsError("; ".join(

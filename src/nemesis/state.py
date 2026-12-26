@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-Phase = Literal["recon", "exploit", "post_exploit", "report", "done"]
+Phase = Literal["recon", "exploit", "attack", "verify", "post_exploit", "report", "done"]
 Severity = Literal["info", "low", "medium", "high", "critical"]
 
 
@@ -93,12 +93,19 @@ class CommandRecord(BaseModel):
     exit_code: int | None = None
     unreachable: bool = False  # the tool ran, but reached no service to check
     output: str = ""
-    reason: str = ""  # why it was blocked, if it was
+    # The whole output of a free-shell command if ``output`` was cut. Never saved.
+    full_output: str = Field(default="", exclude=True, repr=False)
+    reason: str = ""  # why it was blocked, or that it ran with the network closed
     evidence: list[Evidence] = Field(default_factory=list)  # drawn from the full output
     hosts: list[str] = Field(default_factory=list)  # live hosts seen, also from the full output
     services: list[Service] = Field(default_factory=list)  # HTTP and TLS services found in it
     started_at: str | None = None  # when the tool was launched; None if it never was
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    @property
+    def printed(self) -> str:
+        """Everything the command printed, as far as it is still known."""
+        return self.full_output or self.output
 
     @property
     def outcome(self) -> str:

@@ -15,6 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ffuf \
         dirb \
         curl \
+        sqlmap \
+        python3 \
+        jq \
         dnsutils \
         iputils-ping \
         ca-certificates \

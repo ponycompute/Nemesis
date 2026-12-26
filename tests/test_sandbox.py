@@ -4,7 +4,7 @@ import pytest
 
 from nemesis.config import load_settings
 from nemesis.roe import RulesOfEngagement, ScopeError
-from nemesis.tools.sandbox import Sandbox, plain_text
+from nemesis.tools.sandbox import Sandbox, SandboxResult, clip, plain_text
 
 
 def make_sandbox():
@@ -159,6 +159,143 @@ def test_timed_out_command_keeps_its_partial_output(monkeypatch, code):
     assert "timed out after 300s" in result.output
 
 
+def test_clip_keeps_the_start_and_the_end_within_the_limit():
+    text = "START" + "x" * 5000 + "END"
+    clipped = clip(text, 200)
+    assert len(clipped) == 200
+    assert clipped.startswith("START") and clipped.endswith("END")
+    assert "5008 characters in all" in clipped
+    assert clip("short", 200) == "short"
+    assert clip(text, 10) == text[:10]  # no room for the marker
+
+
 def test_plain_text_drops_control_sequences_and_overwritten_progress():
     raw = b"\x1b[31mERROR\x1b[0m\r\n:: 1/9 ::\r\x1b[2K:: 9/9 ::\nend\r\n\x1b]0;title\x07x\xff"
     assert plain_text(raw) == "ERROR\n:: 9/9 ::\nend\nx\ufffd"
+
+
+# --- opt-in free shell ----------------------------------------------------
+
+
+def make_shell_sandbox(**overrides):
+    roe_kw = dict(
+        engagement="t", operator="op", in_scope=("10.0.0.0/24",),
+        allow_exploitation=True, max_intrusiveness=4,
+    )
+    roe_kw.update(overrides.pop("roe", {}))
+    settings_kw = dict(attack_mode=True, dry_run=True)
+    settings_kw.update(overrides.pop("settings", {}))
+    return Sandbox(RulesOfEngagement.from_dict(roe_kw), load_settings(**settings_kw))
+
+
+@pytest.mark.parametrize("settings,roe,needle", [
+    ({"attack_mode": False}, {}, "disabled"),
+    ({"attack_mode": True}, {"allow_exploitation": False}, "allow_exploitation"),
+    ({"attack_mode": True}, {"max_intrusiveness": 3}, "max_intrusiveness >= 4"),
+])
+def test_shell_gate_requires_both_attack_settings_and_roe(settings, roe, needle):
+    sb = make_shell_sandbox(settings=settings, roe=roe)
+    allowed, reason = sb.check_shell("curl http://10.0.0.5/")
+    assert not allowed and needle in reason
+    with pytest.raises(ScopeError, match=needle):
+        sb.run_shell("curl http://10.0.0.5/")
+
+
+def test_shell_gate_accepts_authorized_command_and_refuses_empty():
+    sb = make_shell_sandbox()
+    allowed, _ = sb.check_shell("curl -s http://10.0.0.5/ && echo done")
+    assert allowed
+    assert not sb.check_shell("   ")[0]
+
+
+def test_shell_dry_run_does_not_touch_egress_or_docker(monkeypatch):
+    sb = make_shell_sandbox()
+    monkeypatch.setattr(
+        "nemesis.tools.egress.EgressGuard.verify",
+        lambda self: (_ for _ in ()).throw(AssertionError("dry-run must stay offline")),
+    )
+    result = sb.run_shell("curl -s http://10.0.0.5/")
+    assert result.exit_code == 0
+    assert result.stdout.startswith("[dry-run]")
+
+
+def test_shell_exec_uses_bin_sh_c_with_explicit_argv(monkeypatch):
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"ok", b"")
+
+    monkeypatch.setattr("nemesis.tools.sandbox.subprocess.run", fake_run)
+    sb = make_shell_sandbox()
+    command = "curl -s 'http://10.0.0.5/?a=1' | head -c 20"
+    result = sb._exec_shell(command)
+    assert result.stdout == "ok"
+    assert calls == [[
+        "docker", "exec", sb.settings.sandbox_container,
+        "timeout", "--kill-after=5", "300",
+        "/bin/sh", "-c", command,
+    ]]
+
+
+def test_shell_opens_the_whole_scope_and_closes_it_afterwards():
+    class FakeEgress:
+        def __init__(self):
+            self.applied = []
+            self.closed = 0
+
+        def verify(self):
+            pass
+
+        def apply(self, policy):
+            self.applied.append(policy)
+
+        def close(self):
+            self.closed += 1
+
+    sb = make_shell_sandbox(
+        roe={"in_scope": ("10.0.0.0/24", "10.1.0.0/24"), "out_of_scope": ("10.0.0.1",)},
+        settings={"dry_run": False},
+    )
+    fake = FakeEgress()
+    sb.egress = fake
+    sb._exec_shell = lambda command: SandboxResult(command, 0, "done", "")
+
+    result = sb.run_shell("nmap 10.0.0.5")
+    assert result.exit_code == 0
+    assert len(fake.applied) == 1
+    policy = fake.applied[0]
+    assert any(str(n) == "10.1.0.0/24" for n in policy.networks)
+    assert not any(str(n) == "10.0.0.1/32" for n in policy.networks)
+    assert fake.closed == 1
+
+    sb.run_shell("curl http://10.0.0.5/", offline=True)
+    assert fake.applied[1].networks == ()
+    assert fake.closed == 2
+
+
+def test_shell_closes_egress_even_when_execution_raises():
+    class FakeEgress:
+        def __init__(self):
+            self.closed = 0
+
+        def verify(self):
+            pass
+
+        def apply(self, policy):
+            pass
+
+        def close(self):
+            self.closed += 1
+
+    sb = make_shell_sandbox(settings={"dry_run": False})
+    fake = FakeEgress()
+    sb.egress = fake
+
+    def boom(command):
+        raise RuntimeError("docker exec failed")
+
+    sb._exec_shell = boom
+    with pytest.raises(RuntimeError):
+        sb.run_shell("curl http://10.0.0.5/")
+    assert fake.closed == 1
