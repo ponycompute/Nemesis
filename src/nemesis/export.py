@@ -174,7 +174,8 @@ th { overflow-wrap: normal; }
 .timeline { table-layout: fixed; min-width: 720px; }
 .time { width: 92px; } .took { width: 64px; } .tool { width: 150px; } .result { width: 190px; }
 .blocked { color: #b3261e; }
-@media print { body { padding: 0; max-width: none; } .timeline { min-width: 0; } h2, h3 { break-after: avoid; }
+@media print { body { padding: 0; max-width: none; } .timeline { min-width: 0; }
+  h2, h3 { break-after: avoid; }
   tr { break-inside: avoid; } thead { display: table-header-group; } }
 """
 
@@ -295,7 +296,8 @@ def render_html(record: EngagementRecord) -> str:
         + "<h2>Suspected issues and notes</h2>"
         + ("".join(map(_finding, other)) or "<p>None recorded.</p>")
         + '<h2>Attack timeline</h2><p class="muted">Times are UTC.</p>'
-        '<div class="scroll"><table class="timeline"><thead><tr><th class="time">Time</th><th class="took">Took</th>'
+        '<div class="scroll"><table class="timeline"><thead><tr>'
+        '<th class="time">Time</th><th class="took">Took</th>'
         '<th class="tool">Tool</th><th>Command</th><th class="result">Result</th></tr></thead>'
         f"<tbody>{_timeline_rows(record)}</tbody></table></div></body></html>\n"
     )
