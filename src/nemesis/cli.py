@@ -12,6 +12,7 @@ unless ``--yes`` is passed, the operator confirms the scope interactively.
 from __future__ import annotations
 
 import pathlib
+import sys
 
 import typer
 from rich.console import Console
@@ -30,6 +31,7 @@ from .config import Profile, Settings, SettingsError, load_settings
 from .export import EngagementRecord, ExportError, renderer_for
 from .graph import Engine
 from .roe import RulesOfEngagement, ScopeError
+from .session import PROTOCOL, JsonSession, Session
 from .tools.catalog import CatalogError, load_catalog, load_default_catalog
 
 app = typer.Typer(add_completion=False, help="Nemesis — authorized red-team agent framework.")
@@ -101,8 +103,16 @@ def run(
     out: str = typer.Option(
         "report.md", help="Where to write the report. The full record goes next to it as .json."
     ),
+    events: bool = typer.Option(
+        False, "--events",
+        help="For user interfaces: report progress and take input as JSON lines (nemesis.session).",
+    ),
 ):
     """Run an autonomous engagement within the approved scope."""
+    session: Session | None = None
+    if events:
+        session = JsonSession(sys.stdin, sys.stdout, assume_yes=yes)
+        sys.stdout = sys.stderr  # whatever else prints must not end up among the events
     r = _load_roe(roe)
     console.print(Panel(r.summary(), title="Rules of Engagement"))
     if planner not in (None, "sequential", "model"):
@@ -119,15 +129,6 @@ def run(
             "and max_intrusiveness >= 4 in the RoE."
         )
         raise typer.Exit(2)
-
-    if not yes:
-        confirmed = typer.confirm(
-            "I confirm I am authorized to test the scope above and accept the RoE",
-            default=False,
-        )
-        if not confirmed:
-            console.print("[yellow]Aborted: operator did not confirm authorization.[/yellow]")
-            raise typer.Exit(1)
 
     # Check the paths now: an engagement cannot be repeated to recover a lost result.
     out_path = pathlib.Path(out)
@@ -155,7 +156,24 @@ def run(
     elif settings.api_base:
         console.print(f"Model calls go to {settings.api_base} ({settings.model}).", markup=False)
 
-    engine = Engine(r, settings)
+    question = "I confirm I am authorized to test the scope above and accept the RoE"
+    if session:
+        session.emit(
+            "scope", protocol=PROTOCOL, engagement=r.engagement, operator=r.operator,
+            in_scope=r.in_scope, out_of_scope=r.out_of_scope, notes=r.notes,
+            allow_exploitation=r.allow_exploitation, max_intrusiveness=r.max_intrusiveness,
+            objective=objective, dry_run=settings.dry_run,
+            planner=settings.planner, attack_mode=settings.attack_mode,
+            model=settings.model_for("orchestrator"),
+        )
+        confirmed = session.confirm("authorization", question)
+    else:
+        confirmed = yes or typer.confirm(question, default=False)
+    if not confirmed:
+        console.print("[yellow]Aborted: operator did not confirm authorization.[/yellow]")
+        raise typer.Exit(1)
+
+    engine = Engine(r, settings, session=session)
     state = engine.run(objective)
 
     report = state.get("report", "(no report produced)")
@@ -170,6 +188,12 @@ def run(
     cmds = state.get("commands", [])
     blocked = [c for c in cmds if not c.allowed]
     console.print(f"Commands: {len(cmds)} total, {len(blocked)} blocked by the RoE.")
+    if session:
+        session.emit("done", report=str(out_path), record=str(record_path),
+                     commands=len(cmds), blocked=len(blocked))
+        if not yes:
+            for text in session.messages():  # questions about the results, until stdin closes
+                engine.answer(state, text)
 
 
 @app.command("export")

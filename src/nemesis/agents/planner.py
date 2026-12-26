@@ -92,6 +92,7 @@ class Planner:
 
     def __init__(self) -> None:
         self._fallbacks: list[str] = []
+        self.reason = ""  # the model's reason for the last decision, if it made it
 
     def take_fallbacks(self) -> list[str]:
         """Why any decision since the last call was not the model's own."""
@@ -185,10 +186,12 @@ class ModelPlanner(Planner):
             f"{[p for p, _ in self.phases if p not in remaining] or '(none)'}\n"
             f"Findings so far:\n{recent}\n\n"
             f"<tool_output>\n{results}\n</tool_output>\n\n"
+            f"{self._notes(state)}"
             f"Choose the next step. Valid values for \"next\": {choices}"
         )
 
     def choose_next(self, state: EngagementState) -> str:
+        self.reason = ""
         remaining = self._remaining(state)
         if not remaining:
             return "reporter"
@@ -197,6 +200,8 @@ class ModelPlanner(Planner):
             raw = self.llm.complete(self._system(), [{"role": "user",
                                     "content": self._prompt(state, remaining)}])
             choice = self._parse(raw, remaining)
+            if choice:
+                self.reason = self._reason(raw)
             problem = "the reply named no available phase"
         except Exception as exc:
             choice = None
@@ -211,11 +216,13 @@ class ModelPlanner(Planner):
         self, state: EngagementState, phase: str, actions: list[Action]
     ) -> Action | None:
         offered = actions[:_MAX_OFFERED]
+        self.reason = ""
         try:
             raw = self.llm.complete(self._action_system(), [{
                 "role": "user", "content": self._action_prompt(state, phase, offered),
             }])
             choice = json_object(raw).get("run")
+            reason = self._reason(raw)
             problem = "the reply named no available check"
         except ValueError:
             choice = None
@@ -226,6 +233,7 @@ class ModelPlanner(Planner):
         if choice == "done":
             return None
         if type(choice) is int and 1 <= choice <= len(offered):
+            self.reason = reason
             return offered[choice - 1]
         self._fallbacks.append(problem)
         return self._fallback.choose_action(state, phase, actions)
@@ -256,7 +264,23 @@ class ModelPlanner(Planner):
             f"Objective: {state.get('objective', '')}\nPhase: {phase}\n\n"
             f"Checks already run:\n{history}\n\nFindings so far:\n{found}\n\n"
             f"<tool_output>\n{results}\n</tool_output>\n\n"
+            f"{self._notes(state)}"
             f"Available checks:\n{choices}"
+        )
+
+    @staticmethod
+    def _reason(raw: str) -> str:
+        """The reason given with a valid decision, on one line. Shown, never acted on."""
+        return " ".join(str(json_object(raw).get("reason") or "").split())[:300]
+
+    @staticmethod
+    def _notes(state: EngagementState) -> str:
+        notes = state.get("context", {}).get("operator_notes", [])
+        if not notes:
+            return ""
+        return (
+            "The operator said during the run, which should guide your choice among the "
+            "options offered:\n" + "\n".join(f"- {n}" for n in notes) + "\n\n"
         )
 
     @staticmethod

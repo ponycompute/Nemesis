@@ -29,6 +29,7 @@ scope at every layer.
 | `nemesis.graph` | `Engine` (dependency-light driver) and `build_graph` (LangGraph). |
 | `nemesis.export` | Saves the engagement record (JSON) and renders it as HTML or a CSV timeline. |
 | `nemesis.attack_chain` | Links hosts, services and issues from the record, for the HTML report's graph. |
+| `nemesis.session` | Live events for a user interface, and the operator's decisions and messages. |
 | `nemesis.cli` | Operator entry point with the scope-confirmation gate. |
 | `tui/` | Terminal UI (Rust) that drives the CLI. |
 
@@ -451,6 +452,23 @@ gate, the intensity gate, the sandbox, and the step cap identically.
 - `op_*` functions are unit-tested offline without the `mcp` package;
   `build_server()` is a thin wrapper that registers them (supports the `mcp`
   SDK's `MCPServer`, and `FastMCP` on older `mcp`).
+
+## Operator session
+
+`nemesis run --events` lets a user interface follow a run and take part in it. It writes
+one JSON object per line to stdout and reads the operator's input the same way from
+stdin; everything else goes to stderr. `nemesis.session` documents each event.
+
+- **Decisions.** The run waits for a yes before it starts and, if the RoE allows
+  exploitation, again before the active checks or attack mode. Only `true` counts, an answer given before
+  its question does not, and a closed stdin means no. `--yes` skips both questions.
+- **Messages.** The orchestrator answers between checks, and what the operator said is
+  shown to the planner and recorded. It can change which permitted check comes next. It
+  cannot add a target, a command or a tool, because planners only pick from a list.
+- **Finishing early.** The operator can ask for the report at once. It lists what was
+  left out. Closing stdin does the same, so a run does not go on unwatched.
+
+Library and MCP callers get a silent session, and nothing changes for them.
 
 ## Terminal UI
 

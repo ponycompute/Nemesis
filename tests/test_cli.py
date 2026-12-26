@@ -105,7 +105,7 @@ def run_capturing_settings(monkeypatch, tmp_path, *args):
     captured = []
 
     class FakeEngine:
-        def __init__(self, roe, settings):
+        def __init__(self, roe, settings, session=None):
             captured.append(settings)
 
         def run(self, objective):
