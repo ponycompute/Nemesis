@@ -30,6 +30,8 @@ released yet.
   about which checks ran that the log contradicts. This adds one model call per run.
 - `nemesis-tui`, a terminal UI (Rust, Ratatui) to set up, confirm and follow a run. It
   drives the `nemesis` CLI, so all safety gates apply.
+- `NEMESIS_API_BASE` and `NEMESIS_API_KEY` send model calls to any OpenAI-compatible
+  endpoint, such as a local model server, a gateway or a subscription proxy.
 
 ### Changed
 

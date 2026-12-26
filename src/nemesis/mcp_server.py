@@ -23,7 +23,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from .config import Profile, Settings, load_settings
+from .config import Profile, Settings, SettingsError, load_settings
 from .graph import Engine
 from .roe import RulesOfEngagement, ScopeError
 from .tools.catalog import CatalogError, load_catalog, load_default_catalog
@@ -61,7 +61,10 @@ class NemesisContext:
             roe = RulesOfEngagement.from_file(roe_path)
         except (OSError, ScopeError) as exc:
             raise MCPConfigError(f"Could not load RoE from {roe_path!r}: {exc}") from exc
-        settings = load_settings(profile=profile, catalog_path=catalog_path)
+        try:
+            settings = load_settings(profile=profile, catalog_path=catalog_path)
+        except SettingsError as exc:
+            raise MCPConfigError(f"Invalid settings: {exc}") from exc
         try:
             path = settings.catalog_path
             registry = load_catalog(path) if path else load_default_catalog()

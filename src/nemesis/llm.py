@@ -47,7 +47,15 @@ class LLM:
         options = {}
         if self.settings.temperature is not None:
             options["temperature"] = self.settings.temperature
-        resp = litellm.completion(model=self.model, messages=full, **options)
+        model = self.model
+        if self.settings.api_base:
+            # The prefix selects LiteLLM's OpenAI-compatible client and is not sent. The key
+            # is always passed, or LiteLLM would send OPENAI_API_KEY to this endpoint.
+            model = f"openai/{model}"
+            key = self.settings.api_key
+            options["api_base"] = self.settings.api_base
+            options["api_key"] = (key and key.get_secret_value()) or "none"
+        resp = litellm.completion(model=model, messages=full, **options)
         choice = resp["choices"][0]
         reason = choice.get("finish_reason")
         text = choice["message"]["content"]

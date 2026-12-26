@@ -14,8 +14,8 @@ from __future__ import annotations
 import pathlib
 
 import typer
-from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -26,7 +26,7 @@ from .benchmark import (
     run_suite,
     select_benchmarks,
 )
-from .config import Profile, Settings, load_settings
+from .config import Profile, Settings, SettingsError, load_settings
 from .export import EngagementRecord, ExportError, renderer_for
 from .graph import Engine
 from .roe import RulesOfEngagement, ScopeError
@@ -53,10 +53,8 @@ def _load_roe(path: str) -> RulesOfEngagement:
 def _load_settings(**overrides) -> Settings:
     try:
         return load_settings(**overrides)
-    except ValidationError as exc:
-        for error in exc.errors():
-            name = ".".join(str(part) for part in error["loc"])
-            console.print(f"[red]Invalid setting[/red] {name}: {error['msg']}")
+    except SettingsError as exc:
+        console.print(f"[red]Invalid settings:[/red] {escape(str(exc))}")
         raise typer.Exit(2) from exc
 
 
@@ -154,6 +152,8 @@ def run(
         )
     if settings.dry_run:
         console.print("[cyan]Dry-run: commands will be logged, not executed.[/cyan]")
+    elif settings.api_base:
+        console.print(f"Model calls go to {settings.api_base} ({settings.model}).", markup=False)
 
     engine = Engine(r, settings)
     state = engine.run(objective)

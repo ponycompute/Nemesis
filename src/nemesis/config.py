@@ -11,8 +11,14 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Literal
+from urllib.parse import urlsplit
 
+from pydantic import SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class SettingsError(ValueError):
+    """The settings are invalid. The message is written for the operator."""
 
 
 class Profile(str, Enum):
@@ -58,6 +64,10 @@ class Settings(BaseSettings):
     profile: Profile = Profile.ECO
     # One LiteLLM model for every role, e.g. "ollama_chat/qwen3". None => the profile's.
     model: str | None = None
+    # An OpenAI-compatible endpoint to send every model call to, instead of the provider
+    # LiteLLM would pick. ``model`` is then the name that endpoint uses.
+    api_base: str | None = None
+    api_key: SecretStr | None = None  # for api_base only; many local endpoints need none
 
     # Tool catalog (YAML). None => the catalog bundled with the package.
     catalog_path: str | None = None
@@ -89,6 +99,32 @@ class Settings(BaseSettings):
     # Sampling temperature. None => not sent, because many models refuse the parameter.
     temperature: float | None = None
 
+    @field_validator("api_base")
+    @classmethod
+    def _http_url(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname or "@" in parts.netloc:
+            raise ValueError(
+                "NEMESIS_API_BASE must be an http(s) URL without credentials, "
+                "such as http://127.0.0.1:8645/v1"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _endpoint_is_complete(self) -> Settings:
+        # The profiles name Anthropic models, which another endpoint need not have.
+        if self.api_base and not self.model:
+            raise ValueError("NEMESIS_API_BASE needs NEMESIS_MODEL, the model's name there")
+        # Without this, the key would be ignored and another one used.
+        if self.api_key and self.api_key.get_secret_value() and not self.api_base:
+            raise ValueError(
+                "NEMESIS_API_KEY only applies to NEMESIS_API_BASE. For a provider, set its own "
+                "variable, such as ANTHROPIC_API_KEY"
+            )
+        return self
+
     def model_for(self, role: str) -> str:
         if self.model:
             return self.model
@@ -101,4 +137,12 @@ def load_settings(**overrides) -> Settings:
 
     An override of None means "not given", so it never hides an environment value.
     """
-    return Settings(**{key: value for key, value in overrides.items() if value is not None})
+    try:
+        return Settings(**{key: value for key, value in overrides.items() if value is not None})
+    except ValidationError as exc:
+        # Not str(exc), which quotes the values, a key included.
+        raise SettingsError("; ".join(
+            e["msg"].removeprefix("Value error, ") if e["type"] == "value_error"
+            else f"{'.'.join(map(str, e['loc']))}: {e['msg']}"
+            for e in exc.errors()
+        )) from None
