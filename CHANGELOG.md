@@ -21,6 +21,8 @@ released yet.
 ### Changed
 
 - Findings are rated from what tools report, not from what the RoE permits (#8).
+- nikto results count as evidence: proven file upload and deletion are rated `low`,
+  and other reported vulnerabilities are listed as suspected.
 
 ### Fixed
 

@@ -16,6 +16,7 @@ from nemesis.config import load_settings
 from nemesis.graph import Engine
 from nemesis.roe import RulesOfEngagement
 from nemesis.tools.egress import EgressPolicy
+from nemesis.tools.evidence import extract_evidence
 from nemesis.tools.sandbox import Sandbox
 
 pytestmark = pytest.mark.skipif(
@@ -29,17 +30,23 @@ IN, OUT = "nemesis-test-in", "nemesis-test-out"
 VULNERABLE = "nemesis-test-vulnerable"
 VULNERABLE_IMAGE = "vulhub/openssl:1.0.1c-with-nginx"  # a lab image with Heartbleed
 
-# Serves its own name, and redirects /go to the address given as an argument.
+# Serves its own name, redirects /go to the address given as an argument, and
+# stores what is sent with PUT.
 SERVER = """
 import http.server, sys
+files = {}
 class H(http.server.BaseHTTPRequestHandler):
+    def do_PUT(self):
+        files[self.path] = self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(201)
+        self.end_headers()
     def do_GET(self):
         go = self.path == "/go"
         self.send_response(302 if go else 200)
         if go:
             self.send_header("Location", f"http://{sys.argv[2]}:8000/")
         self.end_headers()
-        self.wfile.write(sys.argv[1].encode())
+        self.wfile.write(files.get(self.path, sys.argv[1].encode()))
 http.server.HTTPServer(("", 8000), H).serve_forever()
 """
 
@@ -135,6 +142,17 @@ def test_nmap_works_without_privileges_or_dns(sandbox, addresses):
     sandbox.settings.command_timeout = 60
     result = sandbox.run(f"nmap -sV -Pn -p 8000 {addresses[0]}")
     assert "8000/tcp open" in result.output, result.output
+
+
+def test_nikto_upload_is_confirmed(sandbox, addresses):
+    """The nikto in the image still prints what the evidence parser reads."""
+    sandbox.settings.command_timeout = 60  # it may stop there: this check comes early
+    command = f"nikto -h http://{addresses[0]}:8000"
+    result = sandbox.run(command)
+    confirmed = [e for e in extract_evidence(command, result.stdout) if e.status == "confirmed"]
+    assert [(e.check, e.location) for e in confirmed] == [
+        ("nikto 999995", f"{addresses[0]} 8000/tcp")
+    ], result.output
 
 
 def test_timed_out_tool_does_not_keep_running(sandbox, addresses):

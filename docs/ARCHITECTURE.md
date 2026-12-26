@@ -210,11 +210,25 @@ The executive summary and the analysis in each phase note are the model's own
 words. They are labelled and quoted as such, so they cannot pass for findings. If a model call fails, the report is still
 written, with the reason in place of the text.
 
-Only nmap output is parsed today, and only checks that report through nmap's
-`vulns` library. Issues printed as free text, and results from other tools such
-as nikto, are not rated: the operator has to read them. "0 confirmed" therefore
-means that nothing was proven, not that the target is safe. To support another
-tool, add a parser to `PARSERS`.
+Two tools are parsed today:
+
+- **nmap**: checks that report through its `vulns` library.
+- **nikto**: it gives no ratings and states most issues as fact because a page
+  matched a signature, so its wording alone is never `confirmed`:
+
+| nikto output | Evidence |
+|--------------|----------|
+| PUT or DELETE is allowed: nikto uploaded a file and read it back, or then removed it | `confirmed`, `low` |
+| Default or blank credentials, Shellshock, Optionsbleed, MS10-070: tested, but can be wrong. For example, a rate-limit answer counts as a login | `suspected` |
+| Any other item that says "vulnerable" or cites a CVE | `suspected`; more than 10 in one scan become a single item |
+| Everything else, such as missing headers and cookie flags | none |
+
+If a server allows PUT but not DELETE, nikto's small test file stays on it. The
+finding names the file so that it can be removed.
+
+Issues printed as free text, and results from other tools, are not rated: the
+operator has to read them. "0 confirmed" therefore means that nothing was proven,
+not that the target is safe. To support another tool, add a parser to `PARSERS`.
 
 ## Audit trail & attack timeline
 
