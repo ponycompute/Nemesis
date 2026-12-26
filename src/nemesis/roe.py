@@ -90,6 +90,36 @@ def _parse_network(text: str) -> IPNetwork | None:
     return net
 
 
+# The RoE is the authorization record, so a value of the wrong type is refused
+# rather than converted: bool("false") is True, and tuple("a.test") is a list of
+# letters that would silently drop an exclusion.
+
+
+def _entries(data: dict, key: str) -> tuple[str, ...]:
+    value = data.get(key)
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or not all(
+        isinstance(x, str) and x.strip() for x in value
+    ):
+        raise ScopeError(f"RoE field {key!r} must be a list of non-empty strings")
+    return tuple(value)
+
+
+def _flag(data: dict, key: str) -> bool:
+    value = data.get(key, False)
+    if not isinstance(value, bool):
+        raise ScopeError(f"RoE field {key!r} must be true or false without quotes, got {value!r}")
+    return value
+
+
+def _level(data: dict, key: str) -> int:
+    value = data.get(key, 1)
+    if type(value) is not int or not 1 <= value <= 5:
+        raise ScopeError(f"RoE field {key!r} must be a whole number from 1 to 5, got {value!r}")
+    return value
+
+
 @dataclass(frozen=True)
 class RulesOfEngagement:
     """An operator-approved engagement definition.
@@ -125,16 +155,18 @@ class RulesOfEngagement:
 
     @classmethod
     def from_dict(cls, data: dict) -> RulesOfEngagement:
+        if not isinstance(data, dict):
+            raise ScopeError("RoE must be a mapping of fields")
         missing = [k for k in ("engagement", "operator", "in_scope") if not data.get(k)]
         if missing:
             raise ScopeError(f"RoE is missing required fields: {', '.join(missing)}")
         return cls(
             engagement=str(data["engagement"]),
             operator=str(data["operator"]),
-            in_scope=tuple(str(x) for x in data["in_scope"]),
-            out_of_scope=tuple(str(x) for x in data.get("out_of_scope", ())),
-            allow_exploitation=bool(data.get("allow_exploitation", False)),
-            max_intrusiveness=int(data.get("max_intrusiveness", 1)),
+            in_scope=_entries(data, "in_scope"),
+            out_of_scope=_entries(data, "out_of_scope"),
+            allow_exploitation=_flag(data, "allow_exploitation"),
+            max_intrusiveness=_level(data, "max_intrusiveness"),
             authorized_at=str(
                 data.get("authorized_at", datetime.now(timezone.utc).isoformat())
             ),

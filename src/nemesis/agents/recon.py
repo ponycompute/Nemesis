@@ -47,6 +47,13 @@ class ReconAgent(Agent):
 
         target = concrete[0]
         tool = self.registry.get("port_scan")
+        if tool is None:
+            msg = "The tool catalog has no 'port_scan' tool, so no recon was performed."
+            return {
+                "findings": [self.note(target, "Recon not performed", msg)],
+                "context": {"recon_done": True, "primary_target": target},
+                "messages": [{"role": self.role, "content": msg}],
+            }
         command = tool.template.format(target=target)
         record = self.run_command(state, command, tool=tool)
 

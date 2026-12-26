@@ -85,3 +85,33 @@ def test_url_and_port_patterns_still_require_the_host_to_match():
     assert not r.is_target_in_scope("https://evil.test/https://app.example.com/")
     assert r.is_target_in_scope("https://api.example.com:8443")
     assert not r.is_target_in_scope("api.example.com:22")
+
+
+@pytest.mark.parametrize("field, value", [
+    ("allow_exploitation", "false"),
+    ("allow_exploitation", "true"),
+    ("allow_exploitation", 1),
+    ("allow_exploitation", None),
+    ("max_intrusiveness", "3"),
+    ("max_intrusiveness", True),
+    ("max_intrusiveness", 0),
+    ("max_intrusiveness", 6),
+    ("in_scope", "www.example.com"),
+    ("in_scope", [["www.example.com"]]),
+    ("out_of_scope", "admin.example.com"),
+    ("out_of_scope", [""]),
+])
+def test_wrongly_typed_fields_are_refused(field, value):
+    with pytest.raises(ScopeError, match=field):
+        make_roe(**{field: value})
+
+
+def test_empty_out_of_scope_key_means_no_exclusions():
+    assert make_roe(out_of_scope=None).out_of_scope == ()
+
+
+def test_roe_that_is_not_a_mapping_is_refused(tmp_path):
+    p = tmp_path / "roe.yaml"
+    p.write_text("")
+    with pytest.raises(ScopeError):
+        RulesOfEngagement.from_file(p)

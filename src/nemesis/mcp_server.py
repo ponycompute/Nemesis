@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from .config import Profile, Settings, load_settings
 from .graph import Engine
 from .roe import RulesOfEngagement, ScopeError
-from .tools.catalog import load_catalog, load_default_catalog
+from .tools.catalog import CatalogError, load_catalog, load_default_catalog
 from .tools.registry import ToolRegistry
 
 
@@ -62,7 +62,10 @@ class NemesisContext:
         except (OSError, ScopeError) as exc:
             raise MCPConfigError(f"Could not load RoE from {roe_path!r}: {exc}") from exc
         settings = load_settings(profile=profile, catalog_path=catalog_path)
-        registry = load_catalog(catalog_path) if catalog_path else load_default_catalog()
+        try:
+            registry = load_catalog(catalog_path) if catalog_path else load_default_catalog()
+        except CatalogError as exc:
+            raise MCPConfigError(f"Invalid catalog: {exc}") from exc
         return cls(roe=roe, settings=settings, registry=registry)
 
 

@@ -1,4 +1,5 @@
 import pytest
+import yaml
 
 from nemesis.config import Profile, load_settings
 from nemesis.graph import Engine
@@ -109,3 +110,35 @@ def test_audit_records_tool_name_for_recon():
     recon_cmds = [c for c in state["commands"] if c.tool == "port_scan"]
     assert recon_cmds and recon_cmds[0].intensity == 1
     assert "Attack timeline" in state["report"]
+
+
+# --- catalog safety checks -----------------------------------------------
+
+@pytest.mark.parametrize("fields, message", [
+    ({"phase": "reconn"}, "unknown phase"),
+    ({"template": "nmap"}, "template"),
+    ({"template": "nmap {target} {extra}"}, "template"),
+    ({"template": "nmap {target"}, "template"),
+    ({"phase": "exploit"}, "requires_exploitation"),
+    ({"phase": "post_exploit"}, "requires_exploitation"),
+    ({"intensity": 3}, "requires_exploitation"),
+    ({"requires_exploitation": "false"}, "requires_exploitation"),
+    ({"intensity": "1"}, "intensity"),
+    ({"intensity": True}, "intensity"),
+])
+def test_load_catalog_rejects_unsafe_entry(tmp_path, fields, message):
+    entry = {"name": "x", "phase": "recon", "summary": "s", "template": "nmap {target}"}
+    p = tmp_path / "cat.yaml"
+    p.write_text(yaml.safe_dump({"tools": [entry | fields]}))
+    with pytest.raises(CatalogError, match=message):
+        load_catalog(p)
+
+
+def test_catalog_without_the_default_tools_does_not_crash():
+    reg = ToolRegistry()
+    reg.register(Tool("solo", "recon", "s", "nmap {target}"))
+    settings = load_settings(profile=Profile.TEST, dry_run=True)
+    roe = make_roe(allow_exploitation=True, max_intrusiveness=5)
+    state = Engine(roe, settings, reg).run("obj")
+    titles = {f.title for f in state["findings"]}
+    assert {"Recon not performed", "Vulnerability check not performed"} <= titles
