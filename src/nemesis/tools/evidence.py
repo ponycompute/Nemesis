@@ -9,10 +9,15 @@ The rules are deliberately conservative:
 * Output that no parser understands yields no evidence.
 * ``confirmed`` means the tool states the target *is* vulnerable. The severity is
   the tool's own rating, or ``low`` if the tool gives none.
-* ``suspected`` means the tool only calls it likely. It is always ``info``.
+* ``suspected`` means the tool only calls it likely, or states it without having
+  proven it. It is always ``info``.
 
-Parsers are keyed by program in :data:`PARSERS`. Today only nmap has one: its
-``vulns`` library reports an explicit state for each check.
+Parsers are keyed by program in :data:`PARSERS`:
+
+* nmap's ``vulns`` library reports an explicit state for each check.
+* nikto states most issues as fact because a page matched a signature, so a server
+  that answers every request alike "has" hundreds. Only its PUT and DELETE checks
+  prove their claim: they upload a file, read it back, and see it gone.
 """
 
 from __future__ import annotations
@@ -113,7 +118,80 @@ def _parse_nmap(command: str, stdout: str) -> list[Evidence]:
     return found
 
 
-PARSERS: dict[str, Callable[[str, str], list[Evidence]]] = {"nmap": _parse_nmap}
+# "+ [999995] /path: message. See: reference"; versions before 2.6 print no id.
+_NIKTO_ITEM = re.compile(r"^\+ (?:\[(\d+)\] )?(.+?)(?: See: (.+))?$")
+_NIKTO_TARGET = re.compile(r"^\+ Target (IP|Port): +(\S+)$")
+_NIKTO_PROVEN = re.compile(
+    r"/nikto-test-\w+\.html: HTTP method "
+    r"'(?:PUT' allows clients to save|DELETE' allows clients to delete) files on the web server\."
+)
+# Checks that test behaviour, but can be wrong: any answer other than 401, 403 or 500,
+# such as a rate limit, counts as a successful login.
+_NIKTO_PROBED = re.compile(
+    r"Default account found for |Blank credentials found at |'shellshock' vulnerability"
+    r"|OPTIONSBLEED vulnerability|vulnerable to MS10-070"
+)
+_NIKTO_CLAIM = re.compile(r"vulnerab", re.IGNORECASE)
+_CVE = re.compile(r"CVE-\d{4}-\d{4,}")
+# More signature matches than this in one scan are reported as a single item.
+MAX_SIGNATURE_MATCHES = 10
+
+
+def _parse_nikto(command: str, stdout: str) -> list[Evidence]:
+    found: list[Evidence] = []
+    matched: list[Evidence] = []  # by signature only
+    ip = port = ""
+
+    def item(status: str, title: str, excerpt: str, check: str = "", ids: str = "") -> Evidence:
+        return Evidence(
+            status=status, severity="low" if status == "confirmed" else "info",
+            title=title, location=f"{ip} {port}".strip(), check=f"nikto {check}".strip(),
+            ids=[f"CVE:{cve}" for cve in dict.fromkeys(_CVE.findall(ids))],
+            command=command, excerpt=excerpt[:MAX_EXCERPT],
+        )
+
+    def finish() -> None:
+        """Add one host's signature matches, or a single item if there are too many."""
+        if len(matched) > MAX_SIGNATURE_MATCHES:
+            found.append(item(
+                "suspected",
+                f"{len(matched)} issues matched by signature only; so many suggest that the "
+                "server answers every request alike",
+                "\n".join(e.excerpt for e in matched),
+            ))
+        else:
+            found.extend(matched)
+        matched.clear()
+
+    # Not splitlines(): it also breaks at characters that a target can put in a header,
+    # which would let the target write a line of its own.
+    for line in stdout.split("\n"):
+        if m := _NIKTO_TARGET.match(line):
+            if m.group(1) == "IP":
+                finish()
+                ip, port = m.group(2), ""
+            else:
+                port = f"{m.group(2)}/tcp"
+            continue
+        if not (m := _NIKTO_ITEM.match(line)):
+            continue
+        check, message, refs = m.group(1) or "", m.group(2), m.group(3) or ""
+        # The requested path may itself contain words such as "vulnerable".
+        text = message.partition(": ")[2] or message
+        title = message.rstrip(".")
+        if _NIKTO_PROVEN.fullmatch(message):
+            found.append(item("confirmed", title, line, check, refs))
+        elif _NIKTO_PROBED.search(message):
+            found.append(item("suspected", title, line, check, refs))
+        elif _NIKTO_CLAIM.search(text) or _CVE.search(refs):
+            matched.append(item("suspected", title, line, check, refs))
+    finish()
+    return found
+
+
+PARSERS: dict[str, Callable[[str, str], list[Evidence]]] = {
+    "nmap": _parse_nmap, "nikto": _parse_nikto,
+}
 
 
 def extract_evidence(command: str, stdout: str) -> list[Evidence]:

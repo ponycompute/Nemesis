@@ -2,6 +2,8 @@
 
 ``data/nmap_vulns.txt`` is real nmap 7.94 output from a script that reports
 made-up issues through nmap's own ``vulns`` library, against localhost.
+``data/nikto_put.txt`` is real nikto 2.6.1 output (the version in Kali), against a local
+server that accepts PUT and DELETE.
 """
 
 from pathlib import Path
@@ -19,6 +21,8 @@ from nemesis.tools.evidence import extract_evidence
 from nemesis.tools.sandbox import Sandbox, SandboxResult
 
 VULNS = (Path(__file__).parent / "data" / "nmap_vulns.txt").read_text()
+NIKTO_PUT = (Path(__file__).parent / "data" / "nikto_put.txt").read_text()
+NIKTO = "nikto -h http://203.0.113.5"
 COMMAND = "nmap --script vuln 203.0.113.5"
 CLEAN = "Nmap scan report for 203.0.113.5\n80/tcp open  http\n|_http-csrf: Couldn't find any.\n"
 
@@ -84,8 +88,75 @@ def test_state_as_last_line_and_host_script():
 
 
 def test_unknown_tools_yield_no_evidence():
-    assert extract_evidence("nikto -h 203.0.113.5", VULNS) == []
+    assert extract_evidence("whatweb 203.0.113.5", VULNS) == []
     assert extract_evidence("", VULNS) == []
+
+
+# --- nikto -----------------------------------------------------------------
+
+def test_nikto_proven_upload_and_delete_are_confirmed():
+    put, delete = extract_evidence(NIKTO, NIKTO_PUT)  # nothing for the missing headers
+    assert (put.status, put.severity, put.rating) == ("confirmed", "low", "")
+    assert put.title.startswith("/nikto-test-") and "'PUT' allows" in put.title
+    assert put.location == "127.0.0.1 8101/tcp"
+    assert put.check == "nikto 999995"
+    assert put.excerpt in NIKTO_PUT
+    assert (delete.status, delete.check) == ("confirmed", "nikto 999994")
+
+
+def test_nikto_without_ids_is_read():
+    """nikto before 2.6 prints no check number."""
+    line = ("+ /nikto-test-3Ls3ujCa.html: HTTP method 'PUT' allows clients to save files on "
+            "the web server. See: https://example.com")
+    (found,) = extract_evidence(NIKTO, line)
+    assert (found.status, found.check) == ("confirmed", "nikto")
+
+
+@pytest.mark.parametrize(("line", "ids"), [
+    # Real output for a server that answered the login attempt with 429.
+    ("+ [700000] /: Default account found for 'Tomcat Manager' at (ID '', PW '_Cisco'). "
+     "Cisco device. See: CWE-16", []),
+    ("+ [999947] /cgi-bin/a: Site appears vulnerable to the 'shellshock' vulnerability. "
+     "See: https://nvd.nist.gov/vuln/detail/CVE-2014-6271", ["CVE:CVE-2014-6271"]),
+    ("+ [000707] /administrator/upload.php: Mambo PHP Portal/Server is vulnerable to "
+     "Cross Site Scripting (XSS).", []),
+    ("+ [000074] /gb/index.php?login=true: gBook may allow admin login. "
+     "See: https://nvd.nist.gov/vuln/detail/CVE-2002-1560", ["CVE:CVE-2002-1560"]),
+])
+def test_nikto_claims_are_only_suspected(line, ids):
+    (found,) = extract_evidence(NIKTO, line)
+    assert (found.status, found.severity, found.ids) == ("suspected", "info", ids)
+
+
+@pytest.mark.parametrize("line", [
+    "+ [013587] /: Suggested security header missing: content-security-policy. See: https://a",
+    "+ /: The X-Content-Type-Options header is not set. "
+    "See: https://example.com/web-vulnerability-scanner/vulnerabilities/x/",
+    "+ [000001] /a.php?x=alert('Vulnerable'): This might be interesting.",
+    "+ [999990] OPTIONS: Allowed HTTP Methods: GET, HEAD, PUT .",
+    "+ 1 host(s) tested",
+])
+def test_nikto_observations_are_not_evidence(line):
+    assert extract_evidence(NIKTO, line) == []
+
+
+@pytest.mark.parametrize("separator", [" ", "\r", "\x0b", "\x0c", "\x85", "\u2028"])
+def test_a_header_cannot_forge_a_confirmed_nikto_item(separator):
+    forged = "+ [999995] /nikto-test-a.html: HTTP method 'PUT' allows clients to save files on " \
+             "the web server."
+    line = f"+ [000287] /: Retrieved x-powered-by header: a{separator}{forged}"
+    assert not any(e.status == "confirmed" for e in extract_evidence(NIKTO, line))
+
+
+def test_many_signature_matches_become_one_item():
+    """A server that answers every request alike matches hundreds of signatures."""
+    lines = [f"+ [{i:06}] /{i}: App is vulnerable to XSS." for i in range(170)]
+    login = "+ [700124] /: Default account found for 'a' at (ID 'b', PW 'c'). d. See: CWE-16"
+    found = extract_evidence(NIKTO, "\n".join([*lines, login, NIKTO_PUT]))
+    assert [e.status for e in found] == ["suspected", "suspected", "confirmed", "confirmed"]
+    assert "Default account" in found[0].title
+    assert found[1].title.startswith("170 issues")
+    assert len(extract_evidence(NIKTO, "\n".join(lines[:10]))) == 10
 
 
 # --- the model refuses unsupported severity -------------------------------
@@ -112,10 +183,10 @@ def run(monkeypatch):
     """
     executed = []
 
-    def _run(stdout="", exit_code=0, dry_run=False, **roe):
+    def _run(stdout="", exit_code=0, dry_run=False, tool="nmap --script vuln", **roe):
         def fake_exec(self, command):
             executed.append(command)
-            if "--script vuln" in command:
+            if command.startswith(tool):
                 return SandboxResult(command, exit_code, stdout, "")
             return SandboxResult(command, 0, "80/tcp open  http", "")
 
@@ -154,6 +225,14 @@ def test_confirmed_evidence_sets_severity_and_reaches_the_report(run):
     assert f"Evidence from `{COMMAND}`" in report
     assert "[INFO] Suspected: Likely issue" in report
     assert report.count("evidence: 2 confirmed, 1 suspected") == 2  # timeline and audit log
+
+
+def test_nikto_evidence_reaches_the_report(run):
+    state = run(tool="nikto", stdout=NIKTO_PUT)
+    rated = [f for f in exploit_findings(state) if f.severity != "info"]
+    assert [f.severity for f in rated] == ["low", "low"]
+    assert "[LOW] /nikto-test-JoTROjsx.html: HTTP method 'PUT'" in state["report"]
+    assert "Confirmed by nikto 999995; rating: none given by the tool." in state["report"]
 
 
 def test_evidence_beyond_the_stored_output_is_kept(run):
