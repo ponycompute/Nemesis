@@ -133,6 +133,9 @@ class VerifierAgent(Agent):
         stopped = ""
 
         for candidate in candidates:
+            if self.session.finishing:
+                stopped = "the operator asked for the report"
+                break
             if used >= self.settings.max_commands:
                 stopped = f"the limit of {self.settings.max_commands} commands was reached"
                 break

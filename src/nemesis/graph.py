@@ -24,6 +24,7 @@ from .agents import (
 )
 from .config import Settings
 from .roe import RulesOfEngagement
+from .session import Session
 from .state import EngagementState
 from .tools.catalog import load_catalog
 from .tools.registry import ToolRegistry, default_registry
@@ -75,11 +76,70 @@ class Engine:
         roe: RulesOfEngagement,
         settings: Settings,
         registry: ToolRegistry | None = None,
+        session: Session | None = None,
     ):
         self.roe = roe
         self.settings = settings
         self.registry = _resolve_registry(settings, registry)
         self.agents = _make_agents(roe, settings, self.registry)
+        self.session = session or Session()
+        for agent in self.agents.values():
+            agent.session = self.session
+
+    def _step(self, name: str, state: EngagementState, reason: str = "") -> None:
+        """Run one specialist and show the operator what it did."""
+        agent = self.agents[name]
+        confirmed = name not in ("exploit", "attack") or self._exploitation_confirmed()
+        self.session.emit("agent_started", agent=name, reason=reason)
+        if not confirmed:
+            text = "The operator did not approve this phase, so none of its checks ran."
+            update = {
+                "findings": [agent.note(
+                    state.get("context", {}).get("primary_target", ""),
+                    "Vulnerability checks declined by the operator", text,
+                )],
+                "context": {f"{name}_done": True},
+                "messages": [{"role": name, "content": text}],
+            }
+        else:
+            update = agent.act(state)
+        _apply(state, update)
+        # The reporter's message only says that it is done. A dry run writes no summary.
+        text = update["messages"][-1]["content"]
+        if name == "reporter":
+            text = "" if self.settings.dry_run else update["summary"]
+        if text:
+            self.session.emit("message", agent=name, text=text)
+        self.session.emit("agent_finished", agent=name)
+
+    def _exploitation_confirmed(self) -> bool:
+        """A second look before the active checks that the RoE allows, if anyone is there."""
+        if not self.roe.allow_exploitation or self.settings.dry_run or self.session.finishing:
+            return True
+        question = "Recon is done. Run the active vulnerability checks that the RoE allows?"
+        if self.settings.attack_mode:
+            question = (
+                "Recon is done. Start attack mode? A model writes its own shell commands. "
+                "The firewall limits them to the scope, but no command is checked first."
+            )
+        return self.session.confirm("exploitation", question)
+
+    def _end_early(self, state: EngagementState) -> dict:
+        """Go to the report at the operator's request, saying what that left out."""
+        update: dict = {"next_agent": "reporter", "phase": "report"}
+        context = state.get("context", {})
+        phases = self.agents["orchestrator"].planner.phases
+        left = [phase for phase, flag in phases if not context.get(flag)]
+        if left:
+            update["findings"] = [self.agents["orchestrator"].note(
+                context.get("primary_target", ""), "Ended early by the operator",
+                f"These phases did not run: {', '.join(left)}.",
+            )]
+        return update
+
+    def answer(self, state: EngagementState, text: str) -> None:
+        """Answer the operator once the engagement is over."""
+        self.agents["orchestrator"].answer_operator(state, text)
 
     def run(self, objective: str) -> EngagementState:
         state: EngagementState = {
@@ -94,16 +154,24 @@ class Engine:
 
         orch = self.agents["orchestrator"]
         while True:
-            _apply(state, orch.act(state))
+            notes = state["context"].get("operator_notes", [])
+            if heard := orch.hear_operator(state):
+                _apply(state, {"context": {"operator_notes": notes + heard}})
+            if self.session.finishing:
+                _apply(state, self._end_early(state))
+            else:
+                if not self.settings.dry_run and self.settings.planner == "model":
+                    self.session.emit("thinking", agent="orchestrator")
+                _apply(state, orch.act(state))
             nxt = state.get("next_agent")
 
             if nxt == "reporter":
-                _apply(state, self.agents["reporter"].act(state))
+                self._step("reporter", state, orch.planner.reason)
                 _apply(state, {"context": {"report_done": True}})
                 break
 
             if nxt in self.agents:
-                _apply(state, self.agents[nxt].act(state))
+                self._step(nxt, state, orch.planner.reason)
 
             if state.get("step", 0) > self.settings.max_steps + len(self.agents):
                 break  # defensive: never loop unbounded

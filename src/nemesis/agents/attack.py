@@ -93,6 +93,8 @@ class AttackAgent(Agent):
 
         def limit_reached() -> str:
             """Why no further attempt may run; empty if one may."""
+            if self.session.finishing:
+                return "the operator asked for the report"
             # Room to verify every candidate, and one more that the next attempt
             # may add. Until there is one, a small budget still goes to attempts.
             reserved = COMMANDS_PER_CANDIDATE * (len(candidates) + 1)

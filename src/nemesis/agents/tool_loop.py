@@ -159,25 +159,41 @@ class ToolAgent(Agent):
         findings: list[Finding] = []
         stopped = ""
 
+        notes: list[str] = list(context.get("operator_notes", []))
         while remaining := [a for a in self.actions(discovered, services) if a not in done]:
             if used >= self.settings.max_commands:
                 stopped = f"the limit of {self.settings.max_commands} commands was reached"
+                break
+            if self.session.finishing:
+                stopped = "the operator asked for the report"
                 break
             # The planner sees this phase's results as well as earlier ones.
             seen: EngagementState = {
                 **state,
                 "commands": state.get("commands", []) + records,
                 "findings": state.get("findings", []) + findings,
+                "context": {**context, "operator_notes": notes},
             }
+            notes += self.hear_operator(seen)
             action = self.planner.choose_action(seen, self.phase, remaining)
             if action is None:
                 stopped = "the planner ended the phase"
                 break
             done.add(action)
+            self.session.emit(
+                "command_started", agent=self.role, tool=action.tool.name, target=action.target,
+                command=action.command, intensity=action.tool.intensity,
+                reason=self.planner.reason,
+            )
             record = self.run_command(state, action.command, tool=action.tool)
+            self._show(record)
             records.append(record)
             used += record.allowed
-            findings += self.evidence_findings(record)
+            proven = self.evidence_findings(record)
+            for f in proven:
+                self.session.emit("finding", agent=self.role, severity=f.severity,
+                                  title=f.title, target=f.target)
+            findings += proven
             if action.target in ranges:  # a single host would only find itself
                 discovered += [h for h in record.hosts
                                if h not in discovered and self.roe.is_target_in_scope(h)]
@@ -190,6 +206,8 @@ class ToolAgent(Agent):
         }
         records += [self.run_command(state, a.command, tool=a.tool)
                     for a in reversed(withheld.values())]
+        for record in records[len(records) - len(withheld):]:
+            self._show(record)
 
         skipped = context.get("skipped", []) + [
             SkippedCheck(tool=a.tool.name, target=a.target) for a in remaining
@@ -197,7 +215,7 @@ class ToolAgent(Agent):
         so_far: EngagementState = {
             **state,
             "commands": state.get("commands", []) + records,
-            "context": {**context, "skipped": skipped},
+            "context": {**context, "skipped": skipped, "operator_notes": notes},
         }
         analysis = self._analyse(so_far, records, findings)
         findings.append(self._summary(records, analysis))
@@ -219,6 +237,7 @@ class ToolAgent(Agent):
                 "discovered_hosts": discovered,
                 "services": services,
                 "skipped": skipped,
+                "operator_notes": notes,
             },
             "messages": [{"role": self.role, "content": analysis or findings[-1].title}],
         }

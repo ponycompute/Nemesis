@@ -55,6 +55,7 @@ class EngagementRecord(BaseModel):
     roe: RulesOfEngagement
     summary: str = ""  # written by a model, so not evidence
     summary_check: SummaryCheck | None = None  # None if no model wrote it, and in older records
+    operator_messages: list[str] = Field(default_factory=list)  # said during the run
     findings: list[Finding]
     commands: list[CommandRecord]
 
@@ -69,6 +70,7 @@ class EngagementRecord(BaseModel):
             roe=roe,
             summary=state.get("summary", ""),
             summary_check=state.get("summary_check"),
+            operator_messages=state.get("context", {}).get("operator_notes", []),
             findings=state.get("findings", []),
             commands=state.get("commands", []),
         )

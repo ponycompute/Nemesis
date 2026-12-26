@@ -32,12 +32,16 @@ released yet.
   drives the `nemesis` CLI, so all safety gates apply.
 - `NEMESIS_API_BASE` and `NEMESIS_API_KEY` send model calls to any OpenAI-compatible
   endpoint, such as a local model server, a gateway or a subscription proxy.
+- `nemesis run --events` reports a run live as JSON lines and lets the operator answer
+  questions, send messages and ask for the report early. It asks again before active
+  vulnerability checks.
 
 ### Changed
 
 - Attack mode uses the phase order recon → attack → verify → post-exploit →
   report; the default pipeline is unchanged.
 - The sandbox image adds `sqlmap`, `python3` and `jq` for attack mode.
+- `nemesis run` checks its options before it asks to confirm the scope, not after.
 - Findings are rated from what tools report, not from what the RoE permits (#8).
 - nikto results count as evidence: proven file upload and deletion are rated `low`,
   and other reported vulnerabilities are listed as suspected.
