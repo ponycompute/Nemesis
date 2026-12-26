@@ -28,6 +28,8 @@ released yet.
 
 ### Fixed
 
+- The model planner now sees tool output when it picks a phase. Without it, a run could
+  skip validation and report nothing even though recon had seen a vulnerability.
 - Scope gate gaps for ranges, option values and extra targets (#4).
 - `nmap` inside the confined sandbox (#6).
 - Mistyped RoE files and unsafe catalog entries are refused (#9).
