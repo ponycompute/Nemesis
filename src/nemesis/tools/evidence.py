@@ -8,7 +8,8 @@ The rules are deliberately conservative:
 
 * Output that no parser understands yields no evidence.
 * ``confirmed`` means the tool states the target *is* vulnerable. The severity is
-  the tool's own rating, or ``low`` if the tool gives none.
+  the tool's own rating, or ``low`` if the tool gives none. The exception is
+  sslscan, below.
 * ``suspected`` means the tool only calls it likely, or states it without having
   proven it. It is always ``info``.
 
@@ -18,6 +19,9 @@ Parsers are keyed by program in :data:`PARSERS`:
 * nikto states most issues as fact because a page matched a signature, so a server
   that answers every request alike "has" hundreds. Only its PUT and DELETE checks
   prove their claim: they upload a file, read it back, and see it gone.
+* sslscan reports what it negotiated with the server, not issues, and rates nothing.
+  :func:`_parse_sslscan` holds the few settings that are a weakness wherever they are
+  found, each with a fixed severity.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Callable
+from datetime import datetime, timezone
 
 from ..state import Evidence, Severity
 
@@ -189,8 +194,88 @@ def _parse_nikto(command: str, stdout: str) -> list[Evidence]:
     return found
 
 
+_SSL_TARGET = re.compile(r"^Testing SSL server (\S+) on port (\d+) using SNI name ")
+_SSL_PROTOCOL = re.compile(r"^(SSLv[23]|TLSv1\.[01])\s+enabled$")
+_SSL_HEARTBLEED = re.compile(r"^\S+ vulnerable to heartbleed$")
+_SSL_CIPHER = re.compile(r"^(?:Preferred|Accepted)\s+\S+\s+(\d+) bits\s+(\S+)")
+_SSL_KEY = re.compile(r"^RSA Key Strength:\s+(\d+)$")
+_SSL_EXPIRY = re.compile(r"^Not valid after:\s+(.+) GMT$")
+
+
+def _weak_cipher(name: str, bits: int) -> tuple[str, Severity] | None:
+    """What is wrong with a cipher the server accepted, by its OpenSSL or IANA name."""
+    if "NULL" in name or bits == 0:
+        return "Ciphers without encryption are accepted", "medium"
+    if name.startswith(("ADH-", "AECDH-")) or "_anon_" in name:
+        return "Ciphers without server authentication are accepted", "medium"
+    if bits < 112:
+        return "Ciphers with keys shorter than 112 bits are accepted", "medium"
+    if "RC4" in name:
+        return "RC4 ciphers are accepted", "low"
+    if "3DES" in name or "DES-CBC3" in name:
+        return "3DES ciphers are accepted", "low"
+    return None
+
+
+def _parse_sslscan(command: str, stdout: str) -> list[Evidence]:
+    """Weak TLS settings that sslscan saw the server use.
+
+    ``medium`` means that the connection can go unprotected, and ``low`` that it is
+    outdated or badly maintained. Heartbleed, which sslscan proves by reading the
+    server's memory, is ``high`` as in nmap's rating of the same test.
+    """
+    # Not splitlines(), as for nikto. The certificate comes last and its names are printed
+    # as they are, line breaks included. So nothing below the heading can pass for a scan
+    # result, and only the last expiry date, which follows the names, is sslscan's own.
+    lines = [line.strip() for line in stdout.split("\n")]
+    heading = "SSL Certificate:"
+    at = lines.index(heading) if heading in lines else len(lines)
+    scan, certificate = lines[:at], lines[at + 1:]
+
+    location = next(
+        (f"{m[1]} {m[2]}/tcp" for line in scan if (m := _SSL_TARGET.match(line))), ""
+    )
+    seen: dict[tuple[str, Severity], list[str]] = {}  # issue -> the lines that show it
+    for line in scan:
+        if m := _SSL_PROTOCOL.match(line):
+            issue = f"{m[1]} is enabled", "medium" if m[1].startswith("SSL") else "low"
+        elif _SSL_HEARTBLEED.match(line):
+            issue = "Heartbleed: the server's memory can be read", "high"
+        elif not (m := _SSL_CIPHER.match(line)) or not (
+            issue := _weak_cipher(m[2], int(m[1]))
+        ):
+            continue
+        seen.setdefault(issue, []).append(line)
+
+    # The key strength is printed before the names, so there the first line is sslscan's own.
+    key = next((m for line in certificate if (m := _SSL_KEY.match(line))), None)
+    if key and int(key[1]) < 2048:
+        seen["The certificate's RSA key is shorter than 2048 bits", "low"] = [key[0]]
+    expiry = next((m for line in reversed(certificate) if (m := _SSL_EXPIRY.match(line))), None)
+    if expiry and _has_passed(expiry[1]):
+        seen["The certificate has expired", "low"] = [expiry[0]]
+
+    return [
+        Evidence(
+            status="confirmed", severity=severity, title=title, location=location,
+            check="sslscan", ids=["CVE:CVE-2014-0160"] if severity == "high" else [],
+            command=command, excerpt="\n".join(shown)[:MAX_EXCERPT],
+        )
+        for (title, severity), shown in seen.items()
+    ]
+
+
+def _has_passed(date: str) -> bool:
+    """Whether a UTC time such as ``Jan  1 00:00:00 2016`` is over."""
+    try:
+        when = datetime.strptime(date, "%b %d %H:%M:%S %Y")
+    except ValueError:
+        return False
+    return when.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc)
+
+
 PARSERS: dict[str, Callable[[str, str], list[Evidence]]] = {
-    "nmap": _parse_nmap, "nikto": _parse_nikto,
+    "nmap": _parse_nmap, "nikto": _parse_nikto, "sslscan": _parse_sslscan,
 }
 
 

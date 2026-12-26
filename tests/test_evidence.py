@@ -4,6 +4,9 @@
 made-up issues through nmap's own ``vulns`` library, against localhost.
 ``data/nikto_put.txt`` is real nikto 2.6.1 output (the version in Kali), against a local
 server that accepts PUT and DELETE.
+``data/sslscan_*.txt`` are real sslscan 2.1.2 output against local servers: OpenSSL 1.0.1c
+with an expired certificate and weak ciphers turned on, and OpenSSL 3.0 with its defaults.
+The sandbox had already taken the colours out.
 """
 
 from pathlib import Path
@@ -22,6 +25,9 @@ from nemesis.tools.sandbox import Sandbox, SandboxResult
 
 VULNS = (Path(__file__).parent / "data" / "nmap_vulns.txt").read_text()
 NIKTO_PUT = (Path(__file__).parent / "data" / "nikto_put.txt").read_text()
+SSL_OLD = (Path(__file__).parent / "data" / "sslscan_old.txt").read_text()
+SSL_MODERN = (Path(__file__).parent / "data" / "sslscan_modern.txt").read_text()
+SSLSCAN = "sslscan 203.0.113.5:443"
 NIKTO = "nikto -h http://203.0.113.5"
 COMMAND = "nmap --script vuln 203.0.113.5"
 CLEAN = "Nmap scan report for 203.0.113.5\n80/tcp open  http\n|_http-csrf: Couldn't find any.\n"
@@ -159,6 +165,64 @@ def test_many_signature_matches_become_one_item():
     assert len(extract_evidence(NIKTO, "\n".join(lines[:10]))) == 10
 
 
+# --- sslscan ---------------------------------------------------------------
+
+def test_weak_tls_settings_are_confirmed():
+    found = extract_evidence(SSLSCAN, SSL_OLD)
+    assert {e.title: e.severity for e in found} == {
+        "SSLv2 is enabled": "medium",
+        "SSLv3 is enabled": "medium",
+        "TLSv1.0 is enabled": "low",
+        "TLSv1.1 is enabled": "low",
+        "Heartbleed: the server's memory can be read": "high",
+        "Ciphers without encryption are accepted": "medium",
+        "Ciphers without server authentication are accepted": "medium",
+        "Ciphers with keys shorter than 112 bits are accepted": "medium",
+        "RC4 ciphers are accepted": "low",
+        "3DES ciphers are accepted": "low",
+        "The certificate's RSA key is shorter than 2048 bits": "low",
+        "The certificate has expired": "low",
+    }
+    assert {(e.status, e.location, e.check, e.rating) for e in found} == {
+        ("confirmed", "127.0.0.1 8451/tcp", "sslscan", "")
+    }
+    by_title = {e.title: e for e in found}
+    assert by_title["The certificate has expired"].excerpt == (
+        "Not valid after:  Jan  1 00:00:00 2016 GMT"
+    )
+    heartbleed = by_title["Heartbleed: the server's memory can be read"]
+    assert heartbleed.ids == ["CVE:CVE-2014-0160"]
+    assert "not vulnerable" not in heartbleed.excerpt
+
+
+def test_a_modern_tls_server_yields_no_evidence():
+    assert "TLSv1.2   enabled" in SSL_MODERN
+    assert extract_evidence(SSLSCAN, SSL_MODERN) == []
+
+
+@pytest.mark.parametrize("name", [
+    "TLSv1.0   enabled", "TLSv1.2 vulnerable to heartbleed", "RSA Key Strength:    512",
+    "Accepted  TLSv1.2  0 bits    NULL-SHA", "Not valid after:  Jan  1 00:00:00 2016 GMT",
+    "SSL Certificate:",
+])
+@pytest.mark.parametrize("separator", ["\n", "\r", "\x85"])
+def test_a_certificate_name_cannot_forge_a_tls_result(name, separator):
+    forged = SSL_MODERN.replace("Subject:  ", f"Subject:  a{separator}{name}{separator}")
+    assert forged != SSL_MODERN
+    assert extract_evidence(SSLSCAN, forged) == []
+
+
+def test_a_certificate_name_cannot_hide_an_expired_certificate():
+    later = "Not valid after:  Jan  1 00:00:00 2999 GMT"
+    forged = SSL_OLD.replace("Subject:  ", f"Subject:  a\n{later}\n")
+    assert "The certificate has expired" in [e.title for e in extract_evidence(SSLSCAN, forged)]
+
+
+def test_an_unreachable_tls_port_yields_no_evidence():
+    out = "ERROR: Could not open a connection to host h (h) on port 443 (connect: x)."
+    assert extract_evidence(SSLSCAN, out) == []
+
+
 # --- the model refuses unsupported severity -------------------------------
 
 @pytest.mark.parametrize(("status", "rated"), [
@@ -233,6 +297,13 @@ def test_nikto_evidence_reaches_the_report(run):
     assert [f.severity for f in rated] == ["low", "low"]
     assert "[LOW] /nikto-test-JoTROjsx.html: HTTP method 'PUT'" in state["report"]
     assert "Confirmed by nikto 999995; rating: none given by the tool." in state["report"]
+
+
+def test_sslscan_evidence_reaches_the_report(run):
+    state = run(tool="sslscan", stdout=SSL_OLD)
+    assert "[LOW] The certificate has expired" in state["report"]
+    assert "[HIGH] Heartbleed" in state["report"]
+    assert "Confirmed by sslscan; rating: none given by the tool." in state["report"]
 
 
 def test_evidence_beyond_the_stored_output_is_kept(run):
