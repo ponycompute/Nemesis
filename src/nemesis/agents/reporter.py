@@ -27,10 +27,15 @@ class ReporterAgent(Agent):
         findings = state.get("findings", [])
         commands = state.get("commands", [])
 
-        finding_lines = "\n".join(
-            f"- [{f.severity.upper()}] {f.title} — {f.target}\n  {f.detail}"
-            for f in findings
-        ) or "No findings recorded."
+        def _finding(f) -> str:
+            text = f"- [{f.severity.upper()}] {f.title} — {f.target}\n  {f.detail}"
+            if f.evidence:
+                # An indented block, so quoted output cannot alter the report.
+                quoted = "\n".join(f"      {x}" for x in f.evidence.excerpt.splitlines())
+                text += f"\n\n  Evidence from `{f.evidence.command}`:\n\n{quoted}\n"
+            return text
+
+        finding_lines = "\n".join(_finding(f) for f in findings) or "No findings recorded."
 
         narrative = self.llm.complete(
             self.system_prompt(),
@@ -46,8 +51,17 @@ class ReporterAgent(Agent):
         def _tool(c) -> str:
             return f"{c.tool or 'adhoc'} (i{c.intensity})" if c.intensity else (c.tool or "adhoc")
 
+        def _result(c) -> str:
+            if not c.executed:
+                return ""
+            confirmed = sum(1 for e in c.evidence if e.status == "confirmed")
+            return (
+                f"  — {c.outcome}; evidence: {confirmed} confirmed, "
+                f"{len(c.evidence) - confirmed} suspected"
+            )
+
         audit = "\n".join(
-            f"- [{_status(c)}] ({c.agent}) {_tool(c)}: {c.command}"
+            f"- [{_status(c)}] ({c.agent}) {_tool(c)}: {c.command}" + _result(c)
             + (f"  — {c.reason}" if c.reason else "")
             for c in commands
         ) or "No commands recorded."
@@ -56,7 +70,7 @@ class ReporterAgent(Agent):
         # This is the replayable record the audit report is built on.
         timeline = "\n".join(
             f"- {c.created_at} · {_status(c)} · {c.agent}/{_tool(c)} → "
-            f"{c.target or '(no target)'}" + (f"  [{c.reason}]" if c.reason else "")
+            f"{c.target or '(no target)'}" + _result(c) + (f"  [{c.reason}]" if c.reason else "")
             for c in sorted(commands, key=lambda x: x.created_at)
         ) or "No actions recorded."
 

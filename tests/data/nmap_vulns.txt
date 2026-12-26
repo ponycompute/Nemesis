@@ -1,0 +1,41 @@
+Starting Nmap 7.94SVN ( https://nmap.org ) at 2026-12-25 02:30 UTC
+Nmap scan report for 127.0.0.1
+Host is up (0.000088s latency).
+
+PORT     STATE SERVICE
+8445/tcp open  copy
+| sample-check: 
+|   VULNERABLE:
+|   Rated issue
+|     State: VULNERABLE
+|     IDs:  CVE:CVE-2000-0001
+|     Risk factor: High  CVSSv2: 10.0 (HIGH) (AV:N/AC:L/Au:N/C:C/I:C/A:C)
+|       First.
+|     Check results:
+|       State: VULNERABLE
+|       Risk factor: Critical
+|     References:
+|       https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2000-0001
+|   
+|   Exploitable issue
+|     State: VULNERABLE (Exploitable)
+|     IDs:  CVE:CVE-2000-0002
+|     Risk factor: Medium
+|     References:
+|       https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2000-0002
+|   
+|   Likely issue
+|     State: LIKELY VULNERABLE
+|     IDs:  CVE:CVE-2000-0003
+|     Risk factor: High
+|     References:
+|       https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2000-0003
+|   
+|   NOT VULNERABLE:
+|   Fixed issue
+|     State: NOT VULNERABLE
+|     IDs:  CVE:CVE-2000-0004
+|     References:
+|_      https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2000-0004
+
+Nmap done: 1 IP address (1 host up) scanned in 0.04 seconds

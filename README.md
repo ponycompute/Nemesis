@@ -36,6 +36,9 @@ safety controls in the architecture itself, not in a disclaimer:
   nothing. Redirects and DNS cannot lead it out of scope.
 - **Full audit trail.** Every command — executed, blocked, or dry-run — is
   recorded and rolled into the engagement report.
+- **Evidence-based findings.** Severity comes from what a tool actually reported,
+  and the report quotes that output. Without confirmed evidence a finding stays
+  informational.
 - **Dry-run first.** `--dry-run` validates and logs the whole plan without
   executing anything.
 - **Step cap.** Autonomous runs are hard-bounded so they cannot loop unbounded.

@@ -12,20 +12,52 @@ import operator
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal, TypedDict
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Phase = Literal["recon", "exploit", "post_exploit", "report", "done"]
+Severity = Literal["info", "low", "medium", "high", "critical"]
+
+
+class Evidence(BaseModel):
+    """What a tool's output says about one vulnerability (see ``tools.evidence``)."""
+
+    status: Literal["confirmed", "suspected"]
+    severity: Severity
+    rating: str = ""  # the tool's own rating, verbatim; empty if it gave none
+    title: str
+    location: str = ""  # host and port, as the tool reported them
+    check: str = ""  # the tool's check that produced it
+    ids: list[str] = Field(default_factory=list)  # e.g. CVE:CVE-2014-3566
+    command: str
+    excerpt: str  # the output lines this rests on
 
 
 class Finding(BaseModel):
-    """A single observation produced by an agent."""
+    """A single observation produced by an agent.
+
+    Anything above ``info`` must carry confirmed evidence of that severity, so
+    no agent can rate an issue that no tool output supports.
+    """
 
     phase: Phase
     target: str
     title: str
     detail: str
-    severity: Literal["info", "low", "medium", "high", "critical"] = "info"
+    severity: Severity = "info"
+    evidence: Evidence | None = None
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    @model_validator(mode="after")
+    def _severity_needs_evidence(self) -> Finding:
+        if self.severity != "info" and (
+            self.evidence is None
+            or self.evidence.status != "confirmed"
+            or self.evidence.severity != self.severity
+        ):
+            raise ValueError(
+                f"severity {self.severity!r} needs confirmed evidence of that severity"
+            )
+        return self
 
 
 class CommandRecord(BaseModel):
@@ -46,7 +78,19 @@ class CommandRecord(BaseModel):
     exit_code: int | None = None
     output: str = ""
     reason: str = ""  # why it was blocked, if it was
+    evidence: list[Evidence] = Field(default_factory=list)  # drawn from the full output
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    @property
+    def outcome(self) -> str:
+        """What actually happened, in a few words."""
+        if not self.allowed:
+            return "blocked"
+        if not self.executed:
+            return "not executed (dry-run)"
+        if self.exit_code != 0:
+            return f"did not complete (exit code {self.exit_code})"
+        return "completed"
 
 
 def _merge_dict(a: dict, b: dict) -> dict:
