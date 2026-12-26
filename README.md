@@ -167,8 +167,12 @@ tool ran, when, and how intrusive it was.
 | File | For | Contents |
 |------|-----|----------|
 | `report.json` | Archiving, other tools | Everything, including the first 4,000 characters of each tool's raw output. |
-| `*.html` | People | Findings with evidence, scope and timeline in one file. Print it to get a PDF. |
+| `*.html` | People | Findings with evidence, an attack chain graph, scope and timeline in one file. Print it to get a PDF. |
 | `*.csv` | Defenders | The attack timeline, one row per command, to line up with their logs. Has the columns [Timesketch](https://timesketch.org/) imports. |
+
+The **attack chain** graph links each host to its services and the issues reported on
+them. Confirmed issues are solid and suspected ones are dashed. It shows only what
+tools reported: it does not claim that one issue leads to another.
 
 **Check before you share.** The exports leave raw tool output out, but they still
 name targets, the operator and the RoE notes, and findings quote their evidence.
@@ -259,7 +263,7 @@ planning (`nemesis run … --planner model`) lets an LLM pick the next phase and
 next check from the permitted ones, and finish early. By default every permitted
 check runs, in a fixed order.
 The MCP server (`nemesis mcp serve`) lets other agents drive Nemesis with all
-gates enforced. Near-term: a Neo4j attack-chain graph.
+gates enforced.
 
 ## Contributing
 
