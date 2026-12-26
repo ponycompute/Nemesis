@@ -114,7 +114,8 @@ phase runs next, and which check runs next within a phase.
   Predictable and fully auditable.
 - **`model`** — an LLM chooses the next phase from the phases not yet completed,
   and may finish early (e.g. go straight to reporting when nothing is
-  exploitable, or when exploitation is not authorized). Within a phase it sees the
+  exploitable, or when exploitation is not authorized). It judges by the output of
+  the checks run so far, because recon findings are never rated. Within a phase it sees the
   results so far, picks the next check, and may end the phase. This is the
   autonomous decision.
 

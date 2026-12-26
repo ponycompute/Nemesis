@@ -25,9 +25,14 @@ released yet.
 - Findings are rated from what tools report, not from what the RoE permits (#8).
 - nikto results count as evidence: proven file upload and deletion are rated `low`,
   and other reported vulnerabilities are listed as suspected.
+- The default `eco` profile uses Claude Opus 4.8 instead of Claude Sonnet 5.5 for the
+  exploit, post-exploit and reporter agents, because Sonnet 5.5's safety filter declined
+  their requests in a live run. A run costs more than before.
 
 ### Fixed
 
+- The model planner now sees tool output when it picks a phase. Without it, a run could
+  skip validation and report nothing even though recon had seen a vulnerability.
 - Scope gate gaps for ranges, option values and extra targets (#4).
 - `nmap` inside the confined sandbox (#6).
 - Mistyped RoE files and unsafe catalog entries are refused (#9).
