@@ -18,8 +18,8 @@ Phase = Literal["recon", "exploit", "post_exploit", "report", "done"]
 Severity = Literal["info", "low", "medium", "high", "critical"]
 
 
-class WebService(BaseModel):
-    """An HTTP(S) service a scan reported open, so a web tool can target its port.
+class Service(BaseModel):
+    """An open HTTP or TLS service a scan reported, so a tool can target its port.
 
     Frozen so it is hashable and can be de-duplicated. ``host`` is the address a
     scanner printed, never a reverse-DNS name (see ``tools.discovery``).
@@ -29,7 +29,8 @@ class WebService(BaseModel):
 
     host: str
     port: int
-    tls: bool = False  # True for TLS-wrapped HTTP (https, ssl/http)
+    http: bool = True  # False for TLS around something else, such as ssl/imap
+    tls: bool = False  # True for any TLS-wrapped service (https, ssl/http, ssl/imap)
 
 
 class Evidence(BaseModel):
@@ -95,7 +96,7 @@ class CommandRecord(BaseModel):
     reason: str = ""  # why it was blocked, if it was
     evidence: list[Evidence] = Field(default_factory=list)  # drawn from the full output
     hosts: list[str] = Field(default_factory=list)  # live hosts seen, also from the full output
-    services: list[WebService] = Field(default_factory=list)  # web endpoints found in the output
+    services: list[Service] = Field(default_factory=list)  # HTTP and TLS services found in it
     started_at: str | None = None  # when the tool was launched; None if it never was
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 

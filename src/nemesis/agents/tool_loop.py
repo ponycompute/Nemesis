@@ -15,11 +15,12 @@ built here, from the catalog and the approved scope:
 
 from __future__ import annotations
 
+import ipaddress
 from collections import Counter
 
 from ..config import Settings
 from ..roe import RulesOfEngagement, Target
-from ..state import CommandRecord, EngagementState, Finding, WebService
+from ..state import CommandRecord, EngagementState, Finding, Service
 from ..tools.registry import ToolRegistry
 from .base import Agent, quoted
 from .planner import Action, make_planner
@@ -37,6 +38,27 @@ def endpoint_url(host: str, port: int | None = None, tls: bool = False) -> str:
     if port is None or port == (443 if tls else 80):
         return f"{scheme}://{host}"
     return f"{scheme}://{host}:{port}"
+
+
+def tls_endpoint(host: str, port: int | None = None) -> str:
+    """A TLS service as the ``host:port`` that TLS tools take.
+
+    Without ``port``, ``host`` is a scope entry: one that names its own port, path
+    or scheme is kept, and any other gets port 443. The port is always written
+    out, so the scope gate sees it and an exclusion such as ``h:443`` applies.
+    """
+    if port is None:
+        parsed = Target.parse(host)
+        if parsed is None or parsed.host is None:
+            return host
+        try:
+            ipaddress.ip_network(host, strict=False)  # its colons and /32 are not a port or path
+        except ValueError:
+            if ":" in host or "/" in host:
+                return host
+        host, port = parsed.host, 443
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
 
 _MAX_LISTED = 20
 _MAX_ANALYSED = 60_000  # characters of tool output given to the model
@@ -66,23 +88,36 @@ class ToolAgent(Agent):
                 targets.append((" ".join(parts), is_range))
         return targets
 
-    def web_endpoints(self, discovered: list[str], found_web: list[WebService]) -> list[str]:
+    def web_endpoints(self, discovered: list[str], services: list[Service]) -> list[str]:
         """Every web endpoint the HTTP tools should test, as in-scope URLs.
 
         For each in-scope host (and each host found live in a range) there is the
         port-80 baseline, plus every HTTP(S) service a scan reported on it. So a
         web app on a non-standard port — ``:3000``, say — is tested, not missed.
         """
-        hosts = [t for t, is_range in self.scope_targets() if not is_range]
-        hosts += [h for h in discovered if h not in hosts]
-        urls = [endpoint_url(h) for h in hosts]
-        urls += [endpoint_url(s.host, s.port, s.tls) for s in found_web]
+        urls = [endpoint_url(h) for h in self._hosts(discovered)]
+        urls += [endpoint_url(s.host, s.port, s.tls) for s in services if s.http]
         return [u for u in dict.fromkeys(urls) if self.roe.is_target_in_scope(u)]
+
+    def tls_endpoints(self, discovered: list[str], services: list[Service]) -> list[str]:
+        """Every TLS service the TLS tools should test, as in-scope ``host:port``.
+
+        The port-443 baseline for each host, plus every TLS service a scan reported
+        on it: HTTPS on ``:8443``, but also IMAPS or LDAPS.
+        """
+        found = [tls_endpoint(h) for h in self._hosts(discovered)]
+        found += [tls_endpoint(s.host, s.port) for s in services if s.tls]
+        return [e for e in dict.fromkeys(found) if self.roe.is_target_in_scope(e)]
+
+    def _hosts(self, discovered: list[str]) -> list[str]:
+        """The scope's single hosts, then the live ones found in its ranges."""
+        hosts = [t for t, is_range in self.scope_targets() if not is_range]
+        return hosts + [h for h in discovered if h not in hosts]
 
     def actions(
         self,
         discovered: list[str],
-        found_web: list[WebService],
+        services: list[Service],
         permitted: bool = True,
     ) -> list[Action]:
         """This phase's actions that the RoE permits (or, if false, withholds).
@@ -93,7 +128,8 @@ class ToolAgent(Agent):
         known = {target for target, _ in scope}
         # A discovered host lies in a range that range-capable tools already cover.
         extra = [h for h in discovered if h not in known]
-        endpoints = self.web_endpoints(discovered, found_web)
+        web = self.web_endpoints(discovered, services)
+        tls = self.tls_endpoints(discovered, services)
         found = []
         for tool in self.registry.for_phase(self.phase):
             allowed, _ = self.registry.permits(
@@ -101,9 +137,9 @@ class ToolAgent(Agent):
             )
             if allowed != permitted:
                 continue
-            if tool.web:
-                # One web endpoint (host:port) per action, from scan discovery.
-                found += [Action(tool, url) for url in endpoints]
+            if tool.web or tool.tls:
+                # One service (host and port) per action, from scan discovery.
+                found += [Action(tool, target) for target in (web if tool.web else tls)]
                 continue
             found += [Action(tool, target) for target, is_range in scope
                       if tool.accepts(is_range)]
@@ -116,14 +152,14 @@ class ToolAgent(Agent):
         records: list[CommandRecord] = []
         context = state.get("context", {})
         discovered = list(context.get("discovered_hosts", []))
-        found_web: list[WebService] = list(context.get("web_services", []))
+        services: list[Service] = list(context.get("services", []))
         used = sum(1 for c in state.get("commands", []) if c.allowed)
         ranges = {target for target, is_range in self.scope_targets() if is_range}
         done: set[Action] = set()
         findings: list[Finding] = []
         stopped = ""
 
-        while remaining := [a for a in self.actions(discovered, found_web) if a not in done]:
+        while remaining := [a for a in self.actions(discovered, services) if a not in done]:
             if used >= self.settings.max_commands:
                 stopped = f"the limit of {self.settings.max_commands} commands was reached"
                 break
@@ -145,12 +181,12 @@ class ToolAgent(Agent):
             if action.target in ranges:  # a single host would only find itself
                 discovered += [h for h in record.hosts
                                if h not in discovered and self.roe.is_target_in_scope(h)]
-            found_web += self._new_web(record, action, ranges, found_web)
+            services += self._new_services(record, action, ranges, services)
 
         # One blocked record for each tool the RoE withholds; the gate refuses it.
         withheld = {
             a.tool.name: a
-            for a in reversed(self.actions(discovered, found_web, permitted=False))
+            for a in reversed(self.actions(discovered, services, permitted=False))
         }
         records += [self.run_command(state, a.command, tool=a.tool)
                     for a in reversed(withheld.values())]
@@ -173,19 +209,19 @@ class ToolAgent(Agent):
                 f"{self.phase}_done": True,
                 "primary_target": self._target(),
                 "discovered_hosts": discovered,
-                "web_services": found_web,
+                "services": services,
             },
             "messages": [{"role": self.role, "content": analysis or findings[-1].title}],
         }
 
-    def _new_web(
+    def _new_services(
         self,
         record: CommandRecord,
         action: Action,
         ranges: set[str],
-        found_web: list[WebService],
-    ) -> list[WebService]:
-        """Newly discovered, in-scope web endpoints from one command's output.
+        known: list[Service],
+    ) -> list[Service]:
+        """Newly discovered, in-scope services from one command's output.
 
         On a single-host scan the open ports belong to the scanned host, named as
         the scope named it — so a hostname is not replaced by the raw address it
@@ -196,18 +232,13 @@ class ToolAgent(Agent):
         if not record.services:
             return []
         if action.target in ranges:
-            services = [s for s in record.services if self.roe.is_target_in_scope(s.host)]
+            seen = [s for s in record.services if self.roe.is_target_in_scope(s.host)]
         else:
             parsed = Target.parse(action.target)
             host = parsed.host if parsed and parsed.host else action.target
-            services = [s.model_copy(update={"host": host}) for s in record.services]
-        new: list[WebService] = []
-        for s in services:
-            if s in found_web or s in new:
-                continue
-            if self.roe.is_target_in_scope(endpoint_url(s.host, s.port, s.tls)):
-                new.append(s)
-        return new
+            seen = [s.model_copy(update={"host": host}) for s in record.services]
+        # Each port is checked against the scope where the endpoints are built.
+        return [s for s in dict.fromkeys(seen) if s not in known]
 
     def _target(self) -> str:
         return ", ".join(t for t, _ in self.scope_targets())

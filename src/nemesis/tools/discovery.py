@@ -12,19 +12,21 @@ from __future__ import annotations
 import re
 import shlex
 
-from ..state import WebService
+from ..state import Service
 
 _HOST = re.compile(r"^Nmap scan report for (?:.* \()?([0-9a-fA-F:.]+)\)?$")
 _OPEN = re.compile(r"^\d+/\w+\s+open\s")
 # An open TCP port line in a service scan: "3000/tcp open  http  Node.js ...".
 _SERVICE = re.compile(r"^(\d+)/tcp\s+open\s+(\S+)")
+# How nmap names a TLS service: "ssl/http", "ssl/imap", "https" (but not "sslp").
+_TLS = re.compile(r"ssl\b|.*https")
 
 
 # These tools exit with status 0 even if they could not connect to the target.
 _UNREACHED = {
     "nmap": re.compile(r"^Nmap done: .*\(0 hosts up\)", re.MULTILINE),
     "whatweb": re.compile(r"\AERROR Opening: "),
-    "sslscan": re.compile(r"^ERROR: Could not open a connection", re.MULTILINE),
+    "sslscan": re.compile(r"^ERROR: Could not open a (?:connection|socket)", re.MULTILINE),
     "nikto": re.compile(r"^\+ 0 host\(s\) tested", re.MULTILINE),
     # Every request failed: the error count equals the number of words.
     "ffuf": re.compile(r"Progress: \[(\d+)/\1\].*:: Errors: \1 ::"),
@@ -58,25 +60,27 @@ def live_hosts(command: str, stdout: str) -> list[str]:
     return list(found)
 
 
-def web_services(command: str, stdout: str) -> list[WebService]:
-    """HTTP(S) services nmap found open; empty for any other program.
+def open_services(command: str, stdout: str) -> list[Service]:
+    """HTTP and TLS services nmap found open; empty for any other program.
 
     A service scan (``-sV``) names what each open port speaks. Any port whose
     service nmap calls ``http`` is a web endpoint worth handing to the web tools,
     whatever its number — a web app on :3000 is found the same as one on :80.
+    Any port that nmap completed a TLS handshake with is one for the TLS tools,
+    whatever runs inside it. Ports that are neither are left out.
     Only the address is read, never a reverse-DNS name (see module docstring).
     """
     argv = shlex.split(command)
     if not argv or argv[0].rsplit("/", 1)[-1] != "nmap":
         return []
-    found: dict[WebService, None] = {}
+    found: dict[Service, None] = {}
     host = ""
     for line in stdout.splitlines():
         if m := _HOST.match(line):
             host = m.group(1)
         elif host and (m := _SERVICE.match(line)):
             service = m.group(2).lower()
-            if "http" in service:
-                tls = "https" in service or service.startswith("ssl")
-                found[WebService(host=host, port=int(m.group(1)), tls=tls)] = None
+            http, tls = "http" in service, bool(_TLS.match(service))
+            if http or tls:
+                found[Service(host=host, port=int(m.group(1)), http=http, tls=tls)] = None
     return list(found)

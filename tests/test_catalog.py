@@ -126,6 +126,9 @@ def test_audit_records_tool_name_for_recon():
     ({"intensity": "1"}, "intensity"),
     ({"intensity": True}, "intensity"),
     ({"targets": "hosts"}, "targets"),
+    ({"tls": "false"}, "tls"),
+    ({"tls": True, "targets": "range"}, "tls"),
+    ({"tls": True, "web": True}, "tls"),
     ({"template": "ffuf -u http://{target}/FUZZ -w {opts}"}, "opts"),
     ({"opts": "-p 80"}, "opts"),
 ])

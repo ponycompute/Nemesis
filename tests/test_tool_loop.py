@@ -6,13 +6,13 @@ import pytest
 
 from nemesis.agents import base
 from nemesis.agents.planner import Action, ModelPlanner, SequentialPlanner
-from nemesis.agents.tool_loop import endpoint_url
+from nemesis.agents.tool_loop import endpoint_url, tls_endpoint
 from nemesis.config import load_settings
 from nemesis.graph import Engine
 from nemesis.llm import EchoLLM
 from nemesis.roe import RulesOfEngagement
 from nemesis.tools.catalog import load_default_catalog
-from nemesis.tools.discovery import live_hosts, reached_nothing, web_services
+from nemesis.tools.discovery import live_hosts, open_services, reached_nothing
 from nemesis.tools.sandbox import Sandbox, SandboxResult
 
 # The format nmap prints, with documentation addresses.
@@ -102,15 +102,93 @@ def test_live_hosts_reads_addresses_only():
 # --- web endpoints found by a service scan ---------------------------------
 
 def test_web_services_reads_http_ports_with_scheme():
-    found = web_services("nmap -sV -Pn 203.0.113.7", WEB_PORTS)
+    found = open_services("nmap -sV -Pn 203.0.113.7", WEB_PORTS)
     assert [(s.host, s.port, s.tls) for s in found] == [
         ("203.0.113.7", 80, False),
         ("203.0.113.7", 3000, False),
         ("203.0.113.7", 8443, True),  # ssl/http -> https
     ]
     # Only nmap output is read, and only HTTP services (never the ssh port).
-    assert web_services("whatweb x", WEB_PORTS) == []
+    assert open_services("whatweb x", WEB_PORTS) == []
     assert not any(s.port == 22 for s in found)
+
+
+# Captured from nmap 7.94 against local listeners, with a documentation address.
+TLS_PORTS = """Nmap scan report for 203.0.113.7
+Host is up (0.000017s latency).
+
+PORT      STATE  SERVICE     VERSION
+443/tcp   open   ssl/http    nginx
+18080/tcp open   http        SimpleHTTPServer 0.6 (Python 3.13.18)
+18443/tcp open   ssl/http    OpenSSL s_server -www httpd
+18999/tcp closed unknown
+19993/tcp open   ssl/imap    Dovecot imapd
+19994/tcp open   ssl/unknown
+"""
+
+
+def run_with_scan(monkeypatch, roe, scan):
+    """The commands an engagement executes if the port scan prints ``scan``."""
+    executed = []
+
+    def fake_exec(self, command):
+        executed.append(command)
+        return SandboxResult(command, 0, scan if "-sV" in command else "", "")
+
+    monkeypatch.setattr(Sandbox, "_exec", fake_exec)
+    for name in ("verify", "apply", "close"):
+        monkeypatch.setattr(f"nemesis.tools.egress.EgressGuard.{name}", lambda *a: None)
+    # A hostname must resolve to a public address; nothing connects to it.
+    monkeypatch.setattr("nemesis.tools.egress.socket.getaddrinfo",
+                        lambda *a, **k: [(2, 1, 6, "", ("8.8.8.8", 0))])
+    monkeypatch.setattr(base, "make_llm", EchoLLM)
+    Engine(roe, load_settings(dry_run=False)).run("obj")
+    return executed
+
+
+def sslscans(executed):
+    return [c.split()[-1] for c in executed if c.startswith("sslscan")]
+
+
+def test_open_services_reads_tls_ports_that_are_not_http():
+    found = open_services("nmap -sV -Pn h", TLS_PORTS + "1750/tcp open sslp\n636/tcp open ssl/ldap")
+    assert [(s.port, s.http, s.tls) for s in found] == [
+        (443, True, True), (18080, True, False), (18443, True, True),
+        (19993, False, True), (19994, False, True), (636, False, True),
+    ]
+
+
+@pytest.mark.parametrize("args, expected", [
+    (("h",), "h:443"),
+    (("h", 8443), "h:8443"),
+    (("h:8443",), "h:8443"),  # a scope entry that names its port
+    (("https://h:8443/app",), "https://h:8443/app"),
+    (("10.0.0.5/32",), "10.0.0.5:443"),
+    (("2001:db8::1",), "[2001:db8::1]:443"),
+    (("2001:db8::1", 8443), "[2001:db8::1]:8443"),
+])
+def test_tls_endpoint_names_the_port(args, expected):
+    assert tls_endpoint(*args) == expected
+
+
+@pytest.mark.parametrize("scope", ["203.0.113.7", "app.example.com", "203.0.113.0/24"])
+def test_every_discovered_tls_port_is_checked_once(monkeypatch, scope):
+    executed = run_with_scan(monkeypatch, make_roe(in_scope=[scope]), TLS_PORTS)
+    # A scope hostname is kept; in a range, the scanned address is used.
+    host = scope if scope == "app.example.com" else "203.0.113.7"
+    assert sslscans(executed) == [f"{host}:{p}" for p in (443, 18443, 19993, 19994)]
+    # TLS around something other than HTTP is no web endpoint.
+    assert not any(p in c for c in executed if "http" in c for p in ("19993", "19994"))
+
+
+def test_tls_ports_outside_the_scope_are_not_checked(monkeypatch):
+    roe = make_roe(in_scope=["app.example.com"],
+                   out_of_scope=["app.example.com:443", "app.example.com:19993"])
+    executed = run_with_scan(monkeypatch, roe, TLS_PORTS)
+    assert sslscans(executed) == ["app.example.com:18443", "app.example.com:19994"]
+    # An excluded address in a range is never checked, even if a scan reports it.
+    roe = make_roe(in_scope=["203.0.113.0/24"], out_of_scope=["203.0.113.7"])
+    assert sslscans(run_with_scan(monkeypatch, roe, TLS_PORTS)) == []
 
 
 def test_endpoint_url_omits_default_ports():
@@ -254,6 +332,7 @@ FFUF = ":: Progress: [4614/4614] :: Job [1/1] :: 0 req/sec :: Duration: [0:00:00
 @pytest.mark.parametrize("command, output", [
     ("whatweb h", 'ERROR Opening: http://h - Connection refused - connect(2) for "h" port 80'),
     ("sslscan h", "ERROR: Could not open a connection to host h (h) on port 443 (connect: x)."),
+    ("sslscan h:443", "ERROR: Could not open a socket.\nVersion: 2.1.2"),
     ("nikto -h h", "- Nikto v2.1.5\n+ No web server found on h:80\n+ 0 host(s) tested"),
     ("ffuf -u http://h/FUZZ", FFUF.format(4614)),
     # ffuf 2.3, in Kali, prints its progress without separators when piped.

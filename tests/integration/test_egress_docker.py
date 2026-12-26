@@ -150,6 +150,11 @@ def test_engagement_against_a_vulnerable_server(addresses, monkeypatch):
     out_ip = addresses[1]
     docker("run", "-d", "--rm", "--name", VULNERABLE, "--network", NETWORK, VULNERABLE_IMAGE)
     try:
+        # Serve TLS on a second port, which only the port scan can reveal.
+        docker("exec", VULNERABLE, "sed", "-i", "s/listen 443 ssl;/& listen 8443 ssl;/",
+               "/etc/nginx/nginx.conf")
+        docker("exec", VULNERABLE, "/usr/local/nginx/sbin/nginx",
+               "-c", "/etc/nginx/nginx.conf", "-s", "reload")
         ip = f'{{{{(index .NetworkSettings.Networks "{NETWORK}").IPAddress}}}}'
         target = docker("inspect", "-f", ip, VULNERABLE).stdout.strip()
         monkeypatch.setattr("nemesis.llm.LLM.complete", lambda *a: "(commentary)")
@@ -170,6 +175,9 @@ def test_engagement_against_a_vulnerable_server(addresses, monkeypatch):
     assert completed == {
         "port_scan", "http_fingerprint", "tls_check", "dir_enum", "vuln_scan", "web_scan"
     }, state["report"]
+    checked = {c.target for c in state["commands"]
+               if c.tool == "tls_check" and c.outcome == "completed"}
+    assert checked == {f"{target}:443", f"{target}:8443"}, state["report"]
     rated = [f for f in state["findings"] if f.severity != "info"]
     assert any(f.severity == "high" and "Heartbleed" in f.title for f in rated), state["report"]
     assert all(f.evidence and f.evidence.excerpt for f in rated)
