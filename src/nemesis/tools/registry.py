@@ -24,10 +24,15 @@ sets ``allow_exploitation``. This double-lock is deliberate.
 
 from __future__ import annotations
 
+import string
 from dataclasses import dataclass
 
 MIN_INTENSITY = 1
 MAX_INTENSITY = 5
+# From this grade up, a tool acts on a vulnerability and needs allow_exploitation.
+EXPLOITATION_INTENSITY = 3
+PHASES = ("recon", "exploit", "post_exploit")
+PLACEHOLDERS = frozenset({"target", "opts"})
 
 
 @dataclass(frozen=True)
@@ -45,6 +50,29 @@ class Tool:
             raise ValueError(
                 f"tool {self.name!r}: intensity {self.intensity} out of range "
                 f"[{MIN_INTENSITY}, {MAX_INTENSITY}]"
+            )
+        if self.phase not in PHASES:
+            raise ValueError(
+                f"tool {self.name!r}: unknown phase {self.phase!r} "
+                f"(use one of: {', '.join(PHASES)})"
+            )
+        # A tool that skips this flag would bypass the RoE's allow_exploitation.
+        if not self.requires_exploitation and (
+            self.phase != "recon" or self.intensity >= EXPLOITATION_INTENSITY
+        ):
+            raise ValueError(
+                f"tool {self.name!r}: phase {self.phase!r} at intensity {self.intensity} "
+                "must set requires_exploitation: true"
+            )
+        try:
+            fields = {f for _, f, _, _ in string.Formatter().parse(self.template)
+                      if f is not None}
+        except ValueError as exc:
+            raise ValueError(f"tool {self.name!r}: malformed template: {exc}") from exc
+        if "target" not in fields or not fields <= PLACEHOLDERS:
+            raise ValueError(
+                f"tool {self.name!r}: template must contain {{target}} and no "
+                "placeholder other than {opts}"
             )
 
 

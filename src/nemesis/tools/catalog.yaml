@@ -7,7 +7,8 @@
 #   phase:                  recon | exploit | post_exploit
 #   intensity:              1..5 — how intrusive (see tools/registry.py)
 #   requires_exploitation:  true if it acts on a vulnerability (double-locked
-#                           behind the RoE's allow_exploitation)
+#                           behind the RoE's allow_exploitation). Mandatory for
+#                           every tool outside recon, and from intensity 3 up
 #   summary:                one line describing it
 #   template:               command template; {target} (and optional {opts})
 #                           are filled in. Execution is still scope-gated and

@@ -38,6 +38,8 @@ scope at every layer.
   and must not overlap an excluded one. Hostnames match by glob, and a URL is
   always judged by its host.
 - **Immutable.** The dataclass is frozen for the duration of an engagement.
+- **Strict types.** A value of the wrong type, such as `allow_exploitation: "false"`
+  in quotes or a single string where a list belongs, is refused, not converted.
 
 Every command flows through `Sandbox.check()`, which reads the same argument list
 that is executed (there is no shell). Every argument counts as a target unless it
@@ -129,6 +131,9 @@ Intensity is a second, independent limit alongside scope. A tool runs only when
 
 - its `intensity` ≤ the RoE's `max_intrusiveness`, **and**
 - if `requires_exploitation`, the RoE sets `allow_exploitation`.
+
+The loader refuses a tool outside recon, or of intensity 3 and up, that does not
+set `requires_exploitation: true`, so leaving the flag out cannot open that lock.
 
 `Agent.run_command` enforces this (gate 1) before the sandbox enforces scope
 (gate 2). Neither gate replaces the other; the sandbox stays the single place

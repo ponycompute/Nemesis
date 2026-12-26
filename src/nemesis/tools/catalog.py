@@ -40,16 +40,26 @@ def _registry_from_data(data: object, source: str) -> ToolRegistry:
         if name in seen:
             raise CatalogError(f"{source}: duplicate tool name {name!r}")
         seen.add(name)
+        # Not converted: bool("false") is True and int(True) is 1.
+        intensity = entry.get("intensity", 1)
+        if type(intensity) is not int:
+            raise CatalogError(f"{source}: tool {name!r}: intensity must be a whole number")
+        requires_exploitation = entry.get("requires_exploitation", False)
+        if not isinstance(requires_exploitation, bool):
+            raise CatalogError(
+                f"{source}: tool {name!r}: requires_exploitation must be true or false "
+                "without quotes"
+            )
         try:
             tool = Tool(
                 name=name,
                 phase=str(entry["phase"]),
                 summary=str(entry["summary"]),
                 template=str(entry["template"]),
-                intensity=int(entry.get("intensity", 1)),
-                requires_exploitation=bool(entry.get("requires_exploitation", False)),
+                intensity=intensity,
+                requires_exploitation=requires_exploitation,
             )
-        except ValueError as exc:  # intensity out of range
+        except ValueError as exc:
             raise CatalogError(f"{source}: {exc}") from exc
         reg.register(tool)
     return reg
