@@ -136,7 +136,7 @@ def test_command_runs_as_argv_without_a_shell(monkeypatch):
 
     def fake_run(argv, **kwargs):
         calls.append(argv)
-        return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
 
     monkeypatch.setattr("nemesis.tools.sandbox.subprocess.run", fake_run)
     sb = make_mixed_sandbox()
@@ -151,7 +151,7 @@ def test_command_runs_as_argv_without_a_shell(monkeypatch):
 def test_timed_out_command_keeps_its_partial_output(monkeypatch, code):
     monkeypatch.setattr(
         "nemesis.tools.sandbox.subprocess.run",
-        lambda argv, **kw: subprocess.CompletedProcess(argv, code, "80/tcp open", ""),
+        lambda argv, **kw: subprocess.CompletedProcess(argv, code, b"80/tcp open", b""),
     )
     result = make_mixed_sandbox()._exec("nmap -sV 10.0.0.5")
     assert result.exit_code == code
@@ -160,5 +160,5 @@ def test_timed_out_command_keeps_its_partial_output(monkeypatch, code):
 
 
 def test_plain_text_drops_control_sequences_and_overwritten_progress():
-    raw = "\x1b[1m\x1b[31mERROR\x1b[0m\r\n:: 1/9 ::\r\x1b[2K:: 9/9 ::\nend\r\n\x1b]0;title\x07x"
-    assert plain_text(raw) == "ERROR\n:: 9/9 ::\nend\nx"
+    raw = b"\x1b[31mERROR\x1b[0m\r\n:: 1/9 ::\r\x1b[2K:: 9/9 ::\nend\r\n\x1b]0;title\x07x\xff"
+    assert plain_text(raw) == "ERROR\n:: 9/9 ::\nend\nx\ufffd"

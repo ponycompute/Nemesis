@@ -59,6 +59,7 @@ class Agent:
         return (
             f"Objective: {state.get('objective', '')}\n"
             f"Approved scope: {', '.join(self.roe.in_scope)}\n"
+            f"Excluded, never tested: {', '.join(self.roe.out_of_scope) or '(none)'}\n"
             f"Exploitation allowed: {self.roe.allow_exploitation}\n"
             f"Available tools:\n"
             f"{self.registry.catalog(self.roe.allow_exploitation, self.roe.max_intrusiveness)}\n"

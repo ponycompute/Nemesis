@@ -118,9 +118,12 @@ def _parse_targets(command: str) -> tuple[list[str], list[str]]:
 _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\^_])")
 
 
-def plain_text(raw: str) -> str:
-    """Tool output as it reads on screen: no control sequences, no overwritten progress."""
-    lines = _ANSI.sub("", raw).replace("\r\n", "\n").split("\n")
+def plain_text(raw: bytes) -> str:
+    """Tool output as it reads on screen: no control sequences, no overwritten progress.
+
+    A target can make a tool print any bytes, so ones that are not UTF-8 are replaced.
+    """
+    lines = _ANSI.sub("", raw.decode(errors="replace")).replace("\r\n", "\n").split("\n")
     return "\n".join(line.rstrip("\r").rsplit("\r", 1)[-1] for line in lines)
 
 
@@ -214,14 +217,12 @@ class Sandbox:
             proc = subprocess.run(
                 docker_cmd,
                 capture_output=True,
-                text=True,
                 timeout=limit + 2 * _KILL_AFTER,
             )
+            stdout, stderr = plain_text(proc.stdout), plain_text(proc.stderr)
             if proc.returncode in _TIMED_OUT:  # keep what the tool printed until then
-                proc.stderr += f"\ncommand timed out after {limit}s"
-            return SandboxResult(
-                command, proc.returncode, plain_text(proc.stdout), plain_text(proc.stderr)
-            )
+                stderr += f"\ncommand timed out after {limit}s"
+            return SandboxResult(command, proc.returncode, stdout, stderr)
         except subprocess.TimeoutExpired:
             return SandboxResult(
                 command, 124, "", f"command timed out after {limit}s and may still be running"

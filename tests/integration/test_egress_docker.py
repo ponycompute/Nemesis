@@ -171,4 +171,6 @@ def test_engagement_against_a_vulnerable_server(addresses, monkeypatch):
     assert any(f.severity == "high" and "Heartbleed" in f.title for f in rated), state["report"]
     assert all(f.evidence and f.evidence.excerpt for f in rated)
     assert "\x1b" not in state["report"]
+    ffuf = next(c.output for c in state["commands"] if c.tool == "dir_enum")
+    assert ffuf.count("Progress:") == 1  # only the last of ffuf's progress lines
     assert docker("logs", OUT).stderr == before  # the excluded host saw no request
