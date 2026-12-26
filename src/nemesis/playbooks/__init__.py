@@ -4,8 +4,8 @@ Each playbook is one Markdown file with a small YAML front matter header. The
 attack loop offers the menu (name, title, one-line summary) to the model and
 reads the full body only when that playbook is chosen.
 
-Only web-scoped playbooks belong here: SQL injection, SSTI, IDOR, XSS, file
-upload and command injection. Phishing, detection evasion, C2 and routing are
+Only web-scoped playbooks belong here: SQL injection, SSTI, IDOR, XSS, SSRF,
+file upload and command injection. Phishing, detection evasion, C2 and routing are
 deliberately out of scope.
 """
 

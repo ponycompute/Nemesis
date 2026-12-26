@@ -184,7 +184,7 @@ gate and sandbox:
   exclusions by IP address where you can.
 - **Iterative web attack loop.** A model plans hypothesis → attempt → result
   steps against in-scope targets, choosing from bundled web playbooks loaded on
-  demand: `sqli`, `ssti`, `idor`, `xss`, `file_upload`, `command_injection`.
+  demand: `sqli`, `ssti`, `idor`, `xss`, `ssrf`, `file_upload`, `command_injection`.
 - **Reproduction + negative-control verification.** A separate verifier repeats
   the candidate signal and runs a benign control. A finding is rated only when
   the signal appears in the reproduction, is absent from a control that

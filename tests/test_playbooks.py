@@ -13,12 +13,13 @@ EXPECTED = {
     "ssti": ("Server-Side Template Injection", "high"),
     "idor": ("Insecure Direct Object Reference", "medium"),
     "xss": ("Cross-Site Scripting", "medium"),
+    "ssrf": ("Server-Side Request Forgery", "high"),
     "file_upload": ("Unrestricted File Upload", "high"),
     "command_injection": ("OS Command Injection", "high"),
 }
 
 
-def test_bundled_playbooks_are_the_six_web_playbooks():
+def test_bundled_playbooks_match_the_expected_catalog():
     books = all_playbooks()
     assert {b.name for b in books} == set(EXPECTED)
     for book in books:

@@ -21,7 +21,7 @@ released yet.
   them, with confirmed and suspected issues kept apart.
 - Opt-in attack mode (`--attack` / `NEMESIS_ATTACK_MODE=true`): free shell in
   the sandbox confined by a whole-scope egress policy, model-driven web attack
-  loop with bundled playbooks (SQLi, SSTI, IDOR, XSS, file upload, command
+  loop with bundled playbooks (SQLi, SSTI, IDOR, XSS, SSRF, file upload, command
   injection), and separate reproduction + negative-control verification.
 - XBOW local benchmark runner (`nemesis benchmark xbow`): hints-free single-shot
   runs with randomized flags, Compose/egress lifecycle and per-target results.

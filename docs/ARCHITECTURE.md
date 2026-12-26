@@ -199,7 +199,7 @@ Bundled web playbooks (`nemesis.playbooks`) are Markdown files with YAML front
 matter (`name`, `title`, `summary`, `severity`). Only the menu (name, title,
 summary) is shown during planning; the body is loaded on demand for the chosen
 playbook. Playbooks cover web attacks only: SQL injection, SSTI, IDOR, XSS,
-unrestricted file upload and OS command injection. Severity assigned to a
+SSRF, unrestricted file upload and OS command injection. Severity assigned to a
 verified finding comes from the playbook metadata, never from the model.
 
 Verification is separate from attack. `VerifierAgent` asks for a reproduction

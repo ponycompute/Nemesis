@@ -5,14 +5,64 @@ import pytest
 
 from nemesis.agents.attack import AttackAgent
 from nemesis.agents.json_reply import extract_json_object
+from nemesis.agents.post_exploit import PostExploitAgent
 from nemesis.agents.reporter import ReporterAgent
 from nemesis.agents.verify import VerifierAgent, _location
 from nemesis.attack_chain import build_attack_chain
 from nemesis.config import load_settings
 from nemesis.export import EngagementRecord, render_timeline_csv
 from nemesis.roe import RulesOfEngagement
+from nemesis.state import Evidence, Finding
 from nemesis.tools.registry import default_registry
 from nemesis.tools.sandbox import SandboxResult
+
+
+def _confirmed_finding():
+    ev = Evidence(
+        status="confirmed", severity="high", rating="reproduced",
+        title="Server-Side Template Injection on http://10.0.0.5:5000/",
+        location="10.0.0.5 5000/tcp", check="reproduction + negative control",
+        command="curl -sS -i http://10.0.0.5:5000/", excerpt="FLAG{deadbeef}",
+    )
+    return Finding(
+        phase="verify", target="10.0.0.5", title=ev.title,
+        detail="d", severity="high", evidence=ev,
+    )
+
+
+def test_attack_mode_context_names_the_free_shell_as_authorized():
+    state = make_state()
+    agent = PostExploitAgent(authorized_roe(), attack_settings(), default_registry())
+    ctx = agent._ctx(state)
+    assert "free_shell (i4): authorized free shell" in ctx
+
+    # A non-attack engagement never offers the free shell.
+    plain = PostExploitAgent(authorized_roe(), load_settings(dry_run=True), default_registry())
+    assert "free_shell" not in plain._ctx(state)
+
+
+def test_post_exploit_prompt_includes_confirmed_evidence(monkeypatch):
+    state = make_state()
+    state["findings"] = [_confirmed_finding(), Finding(
+        phase="recon", target="10.0.0.5", title="open port", detail="d",
+    )]
+    seen = {}
+    use_llm(monkeypatch, _capture(seen))
+    PostExploitAgent(authorized_roe(), attack_settings(), default_registry()).act(state)
+    prompt = seen["prompt"]
+    assert "FLAG{deadbeef}" in prompt
+    assert "Server-Side Template Injection on http://10.0.0.5:5000/" in prompt
+    # The unproven recon note is not presented as confirmed evidence.
+    assert "Confirmed evidence (proven" in prompt
+
+
+class _capture:
+    def __init__(self, seen):
+        self.seen = seen
+
+    def complete(self, system, messages):
+        self.seen["prompt"] = messages[-1]["content"]
+        return "impact analysis"
 
 
 class ScriptedLLM:
@@ -249,7 +299,8 @@ def test_attack_leaves_enough_commands_to_verify_its_candidates(monkeypatch):
 
     # The verifier can now run the whole experiment for each of them.
     use_llm(monkeypatch, ScriptedLLM([
-        {"reproduce": f"r{n}", "control": f"c{n}", "signal": "SIGNAL"} for n in range(found)
+        {"reproduce": f"r{n}", "attack_input": "r", "benign_input": "c", "signal": "SIGNAL"}
+        for n in range(found)
     ]))
     patch_shell(monkeypatch, {f"r{n}": "SIGNAL" for n in range(found)})
     state = make_state(**context)
@@ -348,7 +399,8 @@ def test_verify_confirms_only_with_reproduction_and_clean_control(monkeypatch):
     reproduce = "curl -s \"http://10.0.0.5:8080/login?id=1'\""
     control = "curl -s \"http://10.0.0.5:8080/login?id=1\""
     llm = ScriptedLLM([{
-        "reproduce": reproduce, "control": control, "signal": "SQL_SYNTAX_MARKER",
+        "reproduce": reproduce, "attack_input": "1'", "benign_input": "1",
+        "signal": "SQL_SYNTAX_MARKER",
     }])
     use_llm(monkeypatch, llm)
     calls = patch_shell(monkeypatch, {
@@ -380,7 +432,8 @@ def test_verify_confirms_only_with_reproduction_and_clean_control(monkeypatch):
 def test_verified_issues_reach_the_chain_timeline_and_audit_log(monkeypatch):
     paths = ("login", "search")  # two issues on one service
     use_llm(monkeypatch, ScriptedLLM([
-        {"reproduce": f"r-{p}", "control": f"c-{p}", "signal": "SIGNAL"} for p in paths
+        {"reproduce": f"r-{p}", "attack_input": "r-", "benign_input": "c-", "signal": "SIGNAL"}
+        for p in paths
     ]))
     patch_shell(monkeypatch, {f"r-{p}": "SIGNAL" for p in paths})
     roe, settings = authorized_roe(), attack_settings()
@@ -419,9 +472,9 @@ def test_verified_location_has_the_form_scanners_report(target, location):
 
 def test_verify_reproduction_without_signal_stays_unverified(monkeypatch):
     reproduce = "curl -s a"
-    control = "curl -s b"
     llm = ScriptedLLM([{
-        "reproduce": reproduce, "control": control, "signal": "MISSING_SIGNAL",
+        "reproduce": reproduce, "attack_input": "a", "benign_input": "b",
+        "signal": "MISSING_SIGNAL",
     }])
     use_llm(monkeypatch, llm)
     calls = patch_shell(monkeypatch, {reproduce: "nothing relevant"})
@@ -440,7 +493,8 @@ def test_verify_control_containing_signal_stays_unverified(monkeypatch):
     reproduce = "curl -s a"
     control = "curl -s b"
     llm = ScriptedLLM([{
-        "reproduce": reproduce, "control": control, "signal": "LEAK_MARKER",
+        "reproduce": reproduce, "attack_input": "a", "benign_input": "b",
+        "signal": "LEAK_MARKER",
     }])
     use_llm(monkeypatch, llm)
     calls = patch_shell(monkeypatch, {
@@ -457,10 +511,15 @@ def test_verify_control_containing_signal_stays_unverified(monkeypatch):
 
 
 @pytest.mark.parametrize("plan,needle", [
-    ({"control": "b", "signal": "XYZ"}, "missing reproduction"),
-    ({"reproduce": "a", "signal": "XYZ"}, "missing negative control"),
-    ({"reproduce": "same", "control": "same", "signal": "XYZ"}, "identical"),
-    ({"reproduce": "a", "control": "b", "signal": "XY"}, "at least 3 characters"),
+    ({"attack_input": "a", "benign_input": "b", "signal": "XYZ"}, "missing reproduction"),
+    ({"reproduce": "cmd a", "benign_input": "b", "signal": "XYZ"}, "missing attack_input"),
+    ({"reproduce": "cmd a", "attack_input": "a", "signal": "XYZ"}, "missing benign_input"),
+    ({"reproduce": "cmd a", "attack_input": "a", "benign_input": "a", "signal": "XYZ"},
+     "identical to the attack input"),
+    ({"reproduce": "cmd a", "attack_input": "Z", "benign_input": "b", "signal": "XYZ"},
+     "not a substring"),
+    ({"reproduce": "cmd a", "attack_input": "a", "benign_input": "b", "signal": "XY"},
+     "at least 3 characters"),
 ])
 def test_verify_invalid_plan_stays_unverified(monkeypatch, plan, needle):
     llm = ScriptedLLM([plan])
@@ -495,9 +554,8 @@ def test_verify_non_json_and_unknown_playbook_stay_unverified(monkeypatch):
 
 def test_verify_command_cap_leaves_control_unrun(monkeypatch):
     reproduce = "curl -s a"
-    control = "curl -s b"
     llm = ScriptedLLM([{
-        "reproduce": reproduce, "control": control, "signal": "SIGNAL",
+        "reproduce": reproduce, "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
     }])
     use_llm(monkeypatch, llm)
     calls = patch_shell(monkeypatch, {reproduce: "SIGNAL"})
@@ -522,7 +580,7 @@ def test_verify_command_cap_leaves_control_unrun(monkeypatch):
 ])
 def test_verify_rejects_a_meaningless_experiment(monkeypatch, offline, control, needle):
     use_llm(monkeypatch, ScriptedLLM([{
-        "reproduce": "curl -s a", "control": "curl -s b", "signal": "SIGNAL",
+        "reproduce": "curl -s a", "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
     }]))
 
     without_network = offline
@@ -547,7 +605,7 @@ def test_verify_rejects_a_meaningless_experiment(monkeypatch, offline, control, 
 def test_verify_reads_the_middle_of_long_output(monkeypatch, control_has_signal):
     page = "x" * 9000 + "SIGNAL" + "y" * 9000
     use_llm(monkeypatch, ScriptedLLM([{
-        "reproduce": "curl -s a", "control": "curl -s b", "signal": "SIGNAL",
+        "reproduce": "curl -s a", "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
     }]))
     patch_shell(monkeypatch, {
         "curl -s a": page, "curl -s b": page if control_has_signal else "z" * 18000,
@@ -564,7 +622,7 @@ def test_verify_reads_the_middle_of_long_output(monkeypatch, control_has_signal)
 
 def test_verify_dry_run_never_executes_shell(monkeypatch):
     llm = ScriptedLLM([{
-        "reproduce": "curl -s a", "control": "curl -s b", "signal": "SIGNAL",
+        "reproduce": "curl -s a", "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
     }])
     use_llm(monkeypatch, llm)
     monkeypatch.setattr(
@@ -586,7 +644,7 @@ def test_verify_dry_run_never_executes_shell(monkeypatch):
 
 def test_verify_signal_must_appear_in_candidates_recorded_output(monkeypatch):
     llm = ScriptedLLM([{
-        "reproduce": "curl -s a", "control": "curl -s b", "signal": "INVENTED",
+        "reproduce": "curl -s a", "attack_input": "a", "benign_input": "b", "signal": "INVENTED",
     }])
     use_llm(monkeypatch, llm)
     calls = patch_shell(monkeypatch)
