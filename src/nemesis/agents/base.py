@@ -29,6 +29,10 @@ if TYPE_CHECKING:
     from .planner import Planner
 
 
+NO_COMMENTARY = "(No model commentary"
+_MAX_SKIPPED = 50  # checks not run, as listed to a model
+
+
 def quoted(text: str) -> str:
     """A model's text as a Markdown quote, so its headings cannot pass for the report's."""
     return "\n".join(f"> {line}".rstrip() for line in text.splitlines())
@@ -52,6 +56,24 @@ class Agent:
             "operator-approved engagement scope."
         )
 
+    @staticmethod
+    def _ledger(state: EngagementState) -> str:
+        """Every check so far, so a model need not guess what has been tested."""
+        ran = "\n".join(
+            f"- {c.tool or c.command} on {c.target or '(no target)'}: {c.outcome}"
+            for c in state.get("commands", [])
+        )
+        skipped = state.get("context", {}).get("skipped", [])
+        left = "\n".join(f"- {s.tool} on {s.target}" for s in skipped[:_MAX_SKIPPED])
+        if len(skipped) > _MAX_SKIPPED:
+            left += f"\n- and {len(skipped) - _MAX_SKIPPED} more"
+        return (
+            "Audit log, every check in the engagement so far. It decides what was and was not "
+            "run, whatever an earlier analysis says:\n"
+            f"{ran or '(none yet)'}\n"
+            f"Offered but not run before the phase ended:\n{left or '(none)'}"
+        )
+
     def _ctx(self, state: EngagementState) -> str:
         found = state.get("findings", [])
         recent = "\n".join(
@@ -64,6 +86,7 @@ class Agent:
             f"Exploitation allowed: {self.roe.allow_exploitation}\n"
             f"Available tools:\n"
             f"{self.registry.catalog(self.roe.allow_exploitation, self.roe.max_intrusiveness)}\n"
+            f"{self._ledger(state)}\n"
             f"Recent findings:\n{recent or '(none yet)'}"
         )
 
@@ -130,7 +153,7 @@ class Agent:
                 self.system_prompt(), [{"role": "user", "content": content}]
             )
         except Exception as exc:
-            return f"(No model commentary: {describe_error(exc)}.)"
+            return f"{NO_COMMENTARY}: {describe_error(exc)}.)"
 
     def fallback_findings(self, planner: Planner) -> list[Finding]:
         """A note if the planner could not use the model, so the report never hides it."""

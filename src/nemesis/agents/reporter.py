@@ -7,8 +7,10 @@ and review) and the model is used to write the executive narrative.
 
 from __future__ import annotations
 
-from ..state import EngagementState
-from .base import Agent, quoted
+from ..llm import describe_error
+from ..state import EngagementState, SummaryCheck
+from ..summary_check import EXTRACT_SYSTEM, check_summary, describe, extract_prompt
+from .base import NO_COMMENTARY, Agent, quoted
 
 
 class ReporterAgent(Agent):
@@ -21,9 +23,28 @@ class ReporterAgent(Agent):
             "Write a concise, factual executive summary from the findings "
             "provided. Only findings rated above INFO are confirmed: never call "
             "anything else confirmed or give it a severity, even if an earlier "
-            "analysis does. Say plainly if nothing was confirmed. Give clear, "
+            "analysis does. Say plainly if nothing was confirmed. Take what was and "
+            "was not tested from the audit log only: an earlier analysis may call a "
+            "check outstanding that ran later. Give clear, "
             "prioritized remediation guidance."
         )
+
+    def _check(self, state: EngagementState, summary: str) -> SummaryCheck | None:
+        """Compare the summary with the audit log; None if no model wrote one."""
+        if self.settings.dry_run or summary.startswith(NO_COMMENTARY):
+            return None
+        try:
+            reply = self.llm.complete(EXTRACT_SYSTEM, [
+                {"role": "user", "content": extract_prompt(summary, self.registry)}
+            ])
+            return check_summary(
+                reply, summary, self.registry, state.get("commands", []),
+                state.get("context", {}).get("skipped", []),
+            )
+        except ValueError:
+            return SummaryCheck(error="the model's list of statements was not readable")
+        except Exception as exc:
+            return SummaryCheck(error=describe_error(exc))
 
     def act(self, state: EngagementState) -> dict:
         findings = state.get("findings", [])
@@ -40,6 +61,15 @@ class ReporterAgent(Agent):
         finding_lines = "\n".join(_finding(f) for f in findings) or "No findings recorded."
 
         narrative = self.ask(f"{self._ctx(state)}\n\nFindings:\n{finding_lines}")
+
+        check = self._check(state, narrative)
+        checked = ""
+        if check:
+            checked = f"_{describe(check)}_\n\n" + "".join(
+                f"- **The audit log contradicts the summary:** “{c.quote}”\n"
+                f"  Audit log: {c.log}.\n\n"
+                for c in check.conflicts
+            )
 
         executed = sum(1 for c in commands if c.executed)
         blocked = sum(1 for c in commands if not c.allowed)
@@ -81,6 +111,7 @@ class ReporterAgent(Agent):
             f"**Scope:** {', '.join(self.roe.in_scope)}\n\n"
             f"## Executive summary\n\n"
             f"_Written by a model. Only the findings below that quote evidence are proven._\n\n"
+            f"{checked}"
             f"{quoted(narrative)}\n\n"
             f"## Findings\n\n{finding_lines}\n\n"
             f"## Attack timeline\n\n{timeline}\n\n"
@@ -91,6 +122,7 @@ class ReporterAgent(Agent):
         return {
             "report": report,
             "summary": narrative,
+            "summary_check": check,
             "phase": "done",
             "messages": [{"role": self.role, "content": "Report generated."}],
         }

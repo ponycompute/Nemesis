@@ -29,7 +29,7 @@ import json
 from dataclasses import dataclass
 
 from ..config import Settings
-from ..llm import LLM, describe_error, make_llm
+from ..llm import LLM, describe_error, json_object, make_llm
 from ..roe import RulesOfEngagement
 from ..state import CommandRecord, EngagementState
 from ..tools.registry import Tool
@@ -186,7 +186,7 @@ class ModelPlanner(Planner):
             raw = self.llm.complete(self._action_system(), [{
                 "role": "user", "content": self._action_prompt(state, phase, offered),
             }])
-            choice = self._json(raw).get("run")
+            choice = json_object(raw).get("run")
             problem = "the reply named no available check"
         except ValueError:
             choice = None
@@ -229,14 +229,6 @@ class ModelPlanner(Planner):
             f"<tool_output>\n{results}\n</tool_output>\n\n"
             f"Available checks:\n{choices}"
         )
-
-    @staticmethod
-    def _json(raw: str) -> dict:
-        """The JSON object in a model's response; raises ValueError if there is none."""
-        data = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
-        if not isinstance(data, dict):
-            raise ValueError("not a JSON object")
-        return data
 
     @staticmethod
     def _parse(raw: str, remaining: list[str]) -> str | None:
