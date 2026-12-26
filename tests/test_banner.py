@@ -8,20 +8,29 @@ from nemesis import banner
 from nemesis.cli import app
 
 
-@pytest.mark.parametrize("width", [200, 80, 50, 34])
+@pytest.mark.parametrize("width", [200, 119, 118, 80, 78, 77, 50, 34])
 def test_logo_fits_the_terminal(width):
     lines = banner.render(width).plain.splitlines()
     assert max(len(line) for line in lines) <= width
 
 
-@pytest.mark.parametrize("rows", [banner.LOCKUP, banner.MARK])
+@pytest.mark.parametrize("rows", [banner.BIG_MARK, banner.MARK])
 def test_art_and_colour_mask_line_up(rows):
     assert all(len(glyphs) == len(mask) for glyphs, mask in rows)
     assert len({len(glyphs) for glyphs, _ in rows}) == 1
 
 
+def test_wordmark_rows_have_one_width():
+    assert len({len(row) for row in banner.WORDMARK}) == 1
+
+
+def test_wide_terminals_get_the_mark_and_the_wordmark():
+    first_rows = banner.render(119).plain.splitlines()
+    assert any("█" in row and "⣿" in row for row in first_rows)
+
+
 def test_terminals_without_unicode_get_the_name_only():
-    assert banner.render(120, braille=False).plain.startswith("N E M E S I S")
+    assert banner.render(120, unicode=False).plain.startswith("N E M E S I S")
 
 
 def test_nothing_is_printed_when_output_is_not_a_terminal():
