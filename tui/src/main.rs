@@ -6,6 +6,8 @@
 mod app;
 mod engine;
 mod logo;
+mod settings;
+mod transcript;
 mod ui;
 
 use std::io::{self, stdout};

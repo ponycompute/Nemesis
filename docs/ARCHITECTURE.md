@@ -472,17 +472,21 @@ Library and MCP callers get a silent session, and nothing changes for them.
 
 ## Terminal UI
 
-`tui/` is a separate Rust program (Ratatui) that runs `nemesis run` as a child process.
-It holds no engagement logic of its own:
+`tui/` is a separate Rust program (Ratatui) that runs `nemesis run --events` as a child
+process and shows the [operator session](#operator-session) as a conversation, with a card
+for each agent. It holds no engagement logic of its own:
 
-- It has no way to run a tool or a shell command, only the settings `nemesis run` takes.
-- It never passes `--yes`. The CLI prints the scope it loaded and asks its question; the
-  UI shows both and passes the operator's answer on.
+- It has no way to run a tool or a shell command. It passes on the settings that
+  `nemesis run` takes, and the operator's answers, messages and request to finish.
+- It does not run attack mode, whose free shell has no per-command check. It turns off
+  `NEMESIS_ATTACK_MODE` for the runs it starts.
+- It never passes `--yes`. The CLI asks its questions, the UI shows them, and only the `y`
+  key approves. While a question is open, nothing else can be typed.
 - Stopping sends the CLI an interrupt, as Ctrl-C does, so the engine closes the egress
   firewall on its way out.
 
-The UI recognizes the question by its `[y/N]:` ending. The `tui` CI job runs it against
-the real CLI, so a change to the options or the question fails there.
+The `tui` CI job runs it against the real CLI, so a change to the options or the events
+that it relies on fails there.
 
 ## Extending Nemesis
 
