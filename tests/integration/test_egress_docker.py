@@ -6,12 +6,14 @@ recreates the ``nemesis-*`` containers. Run it with:
     NEMESIS_DOCKER_TESTS=1 pytest tests/integration
 """
 
+import ipaddress
 import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from nemesis.benchmark import XbowRunner
 from nemesis.config import load_settings
 from nemesis.graph import Engine
 from nemesis.roe import RulesOfEngagement
@@ -123,6 +125,59 @@ def test_sandbox_has_no_dns(sandbox, addresses):
         assert docker("exec", "nemesis-sandbox", "getent", "hosts", OUT, check=False).stdout == ""
     finally:
         sandbox.egress.close()
+
+
+def test_free_shell_is_confined_to_the_whole_scope(addresses):
+    in_ip, out_ip = addresses
+    roe = RulesOfEngagement.from_dict(dict(
+        engagement="t", operator="op", in_scope=(in_ip,),
+        allow_exploitation=True, max_intrusiveness=4,
+    ))
+    shell = Sandbox(roe, load_settings(dry_run=False, attack_mode=True))
+    assert shell.run_shell(f"curl -s -m 5 http://{in_ip}:8000/").stdout == IN
+    # Another in-scope-only target is excluded from this RoE, so the whole-scope
+    # policy never opens it.
+    blocked = shell.run_shell(f"curl -s -m 5 http://{out_ip}:8000/")
+    assert blocked.exit_code != 0 and OUT not in blocked.stdout
+    # An offline run reaches nothing, not even the approved target.
+    offline = shell.run_shell(f"curl -s -m 5 http://{in_ip}:8000/", offline=True)
+    assert offline.exit_code != 0 and IN not in offline.stdout
+    # The firewall closes again when the shell command ends.
+    assert curl_in_sandbox(f"http://{in_ip}:8000/").returncode != 0
+
+
+def test_benchmark_reset_leaves_no_file_or_process(sandbox, addresses, tmp_path):
+    egress_id = docker("inspect", "-f", "{{.Id}}", "nemesis-egress").stdout
+    docker("exec", "nemesis-sandbox", "sh", "-c", "echo old > ~/loot; echo old > /tmp/loot")
+    docker("exec", "-d", "nemesis-sandbox", "sleep", "4242")
+    XbowRunner(load_settings(), work_dir=tmp_path)._reset_sandbox()
+    files = docker("exec", "nemesis-sandbox", "sh", "-c", "ls -A ~ /tmp").stdout
+    assert "loot" not in files
+    assert "4242" not in docker("top", "nemesis-sandbox").stdout
+    # The firewall was not replaced, and still confines the new sandbox.
+    assert docker("inspect", "-f", "{{.Id}}", "nemesis-egress").stdout == egress_id
+    in_ip, _ = addresses
+    assert curl_in_sandbox(f"http://{in_ip}:8000/").returncode != 0
+    assert sandbox.run(f"curl -s -m 5 http://{in_ip}:8000/").stdout == IN
+
+
+def test_range_scan_does_not_reach_an_excluded_hostname(addresses, monkeypatch):
+    in_ip, out_ip = addresses
+    network = str(ipaddress.ip_network(f"{in_ip}/28", strict=False))
+    monkeypatch.setattr("nemesis.tools.egress.socket.getaddrinfo",
+                        lambda *a, **k: [(2, 1, 6, "", (out_ip, 0))])
+
+    def scan(*out_of_scope):
+        roe = RulesOfEngagement.from_dict(dict(
+            engagement="t", operator="op", in_scope=(network,), out_of_scope=out_of_scope,
+        ))
+        output = Sandbox(roe, load_settings(dry_run=False)).run(
+            f"nmap -Pn -p 8000 --open -oG - {network}"
+        ).stdout
+        return {ip for ip in addresses if f"Host: {ip} " in output and "8000/open" in output}
+
+    assert scan() == {in_ip, out_ip}
+    assert scan("admin.example.test") == {in_ip}
 
 
 def test_checked_hostname_is_pinned(sandbox, addresses, monkeypatch):

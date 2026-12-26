@@ -14,11 +14,13 @@ Both share the same agents, state, and — crucially — the same RoE gate.
 from __future__ import annotations
 
 from .agents import (
+    AttackAgent,
     ExploitAgent,
     Orchestrator,
     PostExploitAgent,
     ReconAgent,
     ReporterAgent,
+    VerifierAgent,
 )
 from .config import Settings
 from .roe import RulesOfEngagement
@@ -37,13 +39,19 @@ def _resolve_registry(settings: Settings, registry: ToolRegistry | None) -> Tool
 
 
 def _make_agents(roe: RulesOfEngagement, settings: Settings, registry: ToolRegistry) -> dict:
-    return {
+    agents = {
         "orchestrator": Orchestrator(roe, settings, registry),
         "recon": ReconAgent(roe, settings, registry),
         "exploit": ExploitAgent(roe, settings, registry),
         "post_exploit": PostExploitAgent(roe, settings, registry),
         "reporter": ReporterAgent(roe, settings, registry),
     }
+    if settings.attack_mode:
+        # Opt-in phases: the free-shell attack loop and reproduction/control
+        # verification. Default runs keep the exact same graph as before.
+        agents["attack"] = AttackAgent(roe, settings, registry)
+        agents["verify"] = VerifierAgent(roe, settings, registry)
+    return agents
 
 
 def _apply(state: EngagementState, update: dict) -> None:
@@ -122,8 +130,9 @@ def build_graph(roe: RulesOfEngagement, settings: Settings, registry: ToolRegist
 
     graph.add_conditional_edges("orchestrator", route,
                                 {n: n for n in agents if n != "orchestrator"})
-    for name in ("recon", "exploit", "post_exploit"):
-        graph.add_edge(name, "orchestrator")
+    for name in agents:
+        if name not in ("orchestrator", "reporter"):
+            graph.add_edge(name, "orchestrator")
     graph.add_edge("reporter", END)
 
     return graph.compile()
