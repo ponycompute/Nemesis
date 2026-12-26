@@ -162,3 +162,5 @@ def test_timed_out_command_keeps_its_partial_output(monkeypatch, code):
 def test_plain_text_drops_control_sequences_and_overwritten_progress():
     raw = b"\x1b[31mERROR\x1b[0m\r\n:: 1/9 ::\r\x1b[2K:: 9/9 ::\nend\r\n\x1b]0;title\x07x\xff"
     assert plain_text(raw) == "ERROR\n:: 9/9 ::\nend\nx\ufffd"
+    # Some ffuf versions redraw with escape sequences alone.
+    assert plain_text(b"1/9\x1b[2K5/9\x1b[2K\x1b[0G9/9\n") == "9/9\n"

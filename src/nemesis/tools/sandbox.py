@@ -115,6 +115,7 @@ def _parse_targets(command: str) -> tuple[list[str], list[str]]:
 
 
 # Colours, cursor movement and other control sequences.
+_REDRAW = re.compile(r"\x1b\[(?:2K|[01]?G)")  # erase the line, or return to its start
 _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\^_])")
 
 
@@ -123,7 +124,8 @@ def plain_text(raw: bytes) -> str:
 
     A target can make a tool print any bytes, so ones that are not UTF-8 are replaced.
     """
-    lines = _ANSI.sub("", raw.decode(errors="replace")).replace("\r\n", "\n").split("\n")
+    text = _REDRAW.sub("\r", raw.decode(errors="replace"))
+    lines = _ANSI.sub("", text).replace("\r\n", "\n").split("\n")
     return "\n".join(line.rstrip("\r").rsplit("\r", 1)[-1] for line in lines)
 
 
