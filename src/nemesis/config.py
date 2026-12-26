@@ -82,4 +82,8 @@ class Settings(BaseSettings):
 
 
 def load_settings(**overrides) -> Settings:
-    return Settings(**overrides)
+    """Settings from the environment, with ``overrides`` on top.
+
+    An override of None means "not given", so it never hides an environment value.
+    """
+    return Settings(**{key: value for key, value in overrides.items() if value is not None})

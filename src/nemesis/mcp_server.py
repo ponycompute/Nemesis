@@ -47,7 +47,7 @@ class NemesisContext:
         cls,
         roe_path: str | None = None,
         *,
-        profile: Profile = Profile.ECO,
+        profile: Profile | None = None,
         catalog_path: str | None = None,
     ) -> NemesisContext:
         roe_path = roe_path or os.environ.get("NEMESIS_ROE")
@@ -63,7 +63,8 @@ class NemesisContext:
             raise MCPConfigError(f"Could not load RoE from {roe_path!r}: {exc}") from exc
         settings = load_settings(profile=profile, catalog_path=catalog_path)
         try:
-            registry = load_catalog(catalog_path) if catalog_path else load_default_catalog()
+            path = settings.catalog_path
+            registry = load_catalog(path) if path else load_default_catalog()
         except CatalogError as exc:
             raise MCPConfigError(f"Invalid catalog: {exc}") from exc
         return cls(roe=roe, settings=settings, registry=registry)
@@ -103,14 +104,11 @@ def op_run(ctx: NemesisContext, objective: str, dry_run: bool = True) -> dict:
 
     Every action still passes the RoE scope gate, the intensity gate, the
     sandbox, and the step cap. ``dry_run`` defaults to True; pass False only to
-    actually execute (and only against the approved, sandboxed scope).
+    actually execute (and only against the approved, sandboxed scope). A client
+    cannot turn off the operator's own ``NEMESIS_DRY_RUN``.
     """
-    settings = load_settings(
-        profile=ctx.settings.profile,
-        catalog_path=ctx.settings.catalog_path,
-        planner=ctx.settings.planner,
-        dry_run=dry_run,
-    )
+    dry_run = dry_run or ctx.settings.dry_run
+    settings = ctx.settings.model_copy(update={"dry_run": dry_run})
     state = Engine(ctx.roe, settings, ctx.registry).run(objective)
     commands = state.get("commands", [])
     return {

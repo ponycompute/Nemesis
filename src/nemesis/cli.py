@@ -194,8 +194,13 @@ app.add_typer(mcp_app, name="mcp")
 @mcp_app.command("serve")
 def mcp_serve(
     roe: str = typer.Option(..., help="Path to the RoE YAML file (required)."),
-    profile: Profile = typer.Option(Profile.ECO, help="Model profile."),
-    catalog: str = typer.Option(None, help="Path to a custom tool catalog (YAML)."),
+    profile: Profile | None = typer.Option(
+        None, help="Model profile. Default: NEMESIS_PROFILE, else eco."
+    ),
+    catalog: str | None = typer.Option(
+        None, help="Path to a custom tool catalog (YAML). "
+                   "Default: NEMESIS_CATALOG_PATH, else the bundled one."
+    ),
 ):
     """Serve Nemesis over MCP (stdio). All tools stay scope/intensity gated."""
     from .mcp_server import MCPConfigError, NemesisContext, build_server
