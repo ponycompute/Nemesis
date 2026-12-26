@@ -28,6 +28,11 @@ if TYPE_CHECKING:
     from .planner import Planner
 
 
+def quoted(text: str) -> str:
+    """A model's text as a Markdown quote, so its headings cannot pass for the report's."""
+    return "\n".join(f"> {line}".rstrip() for line in text.splitlines())
+
+
 class Agent:
     role: str = "default"
     phase: str = "recon"

@@ -44,7 +44,7 @@ class LLM:
 def describe_error(exc: Exception) -> str:
     """One short line for a report about a failed model call."""
     text = " ".join(str(exc).split())
-    return f"the model call failed ({type(exc).__name__}: {text[:200]})"
+    return f"the model call failed ({type(exc).__name__}: {text[:120]})"
 
 
 class EchoLLM(LLM):

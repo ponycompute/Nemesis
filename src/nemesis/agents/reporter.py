@@ -8,7 +8,7 @@ and review) and the model is used to write the executive narrative.
 from __future__ import annotations
 
 from ..state import EngagementState
-from .base import Agent
+from .base import Agent, quoted
 
 
 class ReporterAgent(Agent):
@@ -19,8 +19,10 @@ class ReporterAgent(Agent):
         return (
             "You are the reporting lead on an authorized red-team engagement. "
             "Write a concise, factual executive summary from the findings "
-            "provided. Be precise about what was demonstrated versus suspected, "
-            "and give clear, prioritized remediation guidance."
+            "provided. Only findings rated above INFO are confirmed: never call "
+            "anything else confirmed or give it a severity, even if an earlier "
+            "analysis does. Say plainly if nothing was confirmed. Give clear, "
+            "prioritized remediation guidance."
         )
 
     def act(self, state: EngagementState) -> dict:
@@ -79,7 +81,7 @@ class ReporterAgent(Agent):
             f"**Scope:** {', '.join(self.roe.in_scope)}\n\n"
             f"## Executive summary\n\n"
             f"_Written by a model. Only the findings below that quote evidence are proven._\n\n"
-            f"{narrative}\n\n"
+            f"{quoted(narrative)}\n\n"
             f"## Findings\n\n{finding_lines}\n\n"
             f"## Attack timeline\n\n{timeline}\n\n"
             f"## Command audit log\n\n"

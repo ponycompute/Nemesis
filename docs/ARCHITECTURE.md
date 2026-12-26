@@ -173,7 +173,7 @@ cannot be read as a clean result. So does a check that "reached no service": mos
 of these tools exit with status 0 even when every connection was refused.
 
 The executive summary and the analysis in each phase note are the model's own
-words, and are labelled as such. If a model call fails, the report is still
+words. They are labelled and quoted as such, so they cannot pass for findings. If a model call fails, the report is still
 written, with the reason in place of the text.
 
 Only nmap output is parsed today, and only checks that report through nmap's

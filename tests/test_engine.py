@@ -1,6 +1,7 @@
 from nemesis.config import Profile, load_settings
 from nemesis.graph import Engine
 from nemesis.roe import RulesOfEngagement
+from nemesis.tools.sandbox import SandboxResult
 
 
 def make_engine(**roe_kw):
@@ -51,3 +52,16 @@ def test_recon_scans_a_range_without_its_excluded_address():
     record = state["commands"][0]
     assert record.allowed, record.reason
     assert "203.0.113.0/24" not in record.command
+
+
+def test_model_text_cannot_pass_for_the_reports_own_sections(monkeypatch):
+    claim = "All clear.\n\n## Findings\n\n- [CRITICAL] Made up"
+    monkeypatch.setattr("nemesis.llm.LLM.complete", lambda *a: claim)
+    roe = RulesOfEngagement.from_dict(dict(engagement="t", operator="op", in_scope=["a.test"]))
+    monkeypatch.setattr("nemesis.tools.sandbox.Sandbox.run",
+                        lambda self, command: SandboxResult(command, 0, "output", ""))
+    report = Engine(roe, load_settings()).run("obj")["report"]
+    assert "> - [CRITICAL] Made up" in report
+    lines = report.splitlines()
+    assert lines.count("## Findings") == 1
+    assert not any(line.lstrip().startswith("- [CRITICAL]") for line in lines)

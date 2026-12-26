@@ -21,7 +21,7 @@ from ..config import Settings
 from ..roe import RulesOfEngagement, Target
 from ..state import CommandRecord, EngagementState, Finding
 from ..tools.registry import ToolRegistry
-from .base import Agent
+from .base import Agent, quoted
 from .planner import Action, make_planner
 
 _MAX_LISTED = 20
@@ -177,5 +177,5 @@ class ToolAgent(Agent):
             )
         if analysis:
             # Commentary: it is kept, but never sets severity.
-            detail += f" Model analysis (not evidence): {analysis}"
+            detail += f" Model analysis (not evidence):\n\n{quoted(analysis)}\n"
         return self.note(self._target(), title, detail)
