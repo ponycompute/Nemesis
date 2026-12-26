@@ -282,6 +282,26 @@ def attempt_reply(n, candidate=False):
             "target": "http://10.0.0.5/", "hypothesis": f"h{n}"}
 
 
+def test_direct_capture_on_done_is_recorded_as_a_candidate(monkeypatch):
+    # The model captures the flag, then ends the loop giving only the signal
+    # (no explicit candidate flag). It must still reach verification.
+    cmd = "curl -s http://10.0.0.5/admin"
+    use_llm(monkeypatch, ScriptedLLM([
+        {"analysis": "", "candidate": False, "signal": "", "done": False,
+         "playbook": "idor", "target": "http://10.0.0.5/admin", "hypothesis": "h"},
+        {"command": cmd},
+        {"analysis": "captured the flag", "candidate": False, "signal": "FLAG{abc}",
+         "done": True, "reason": "flag captured"},
+    ]))
+    patch_shell(monkeypatch, {cmd: "page FLAG{abc} end"})
+    result = AttackAgent(authorized_roe(), attack_settings(), default_registry()).act(make_state())
+    candidates = result["context"]["attack_candidates"]
+    assert len(candidates) == 1
+    assert candidates[0]["signal"] == "FLAG{abc}"
+    assert candidates[0]["command"] == cmd
+    assert "FLAG{abc}" in candidates[0]["output"]
+
+
 def test_attack_leaves_enough_commands_to_verify_its_candidates(monkeypatch):
     # Every attempt succeeds, so each one adds a candidate to verify.
     replies = []
@@ -299,10 +319,10 @@ def test_attack_leaves_enough_commands_to_verify_its_candidates(monkeypatch):
 
     # The verifier can now run the whole experiment for each of them.
     use_llm(monkeypatch, ScriptedLLM([
-        {"reproduce": f"r{n}", "attack_input": "r", "benign_input": "c", "signal": "SIGNAL"}
-        for n in range(found)
+        {"attack_input": "curl", "benign_input": "echo", "signal": "SIGNAL"}
+        for _ in range(found)
     ]))
-    patch_shell(monkeypatch, {f"r{n}": "SIGNAL" for n in range(found)})
+    patch_shell(monkeypatch, {f"curl -s {n}": "SIGNAL" for n in range(20)})
     state = make_state(**context)
     state["commands"] = result["commands"]
     verified = VerifierAgent(authorized_roe(), settings, default_registry()).act(state)
@@ -366,7 +386,7 @@ def candidate(**kw):
         "playbook": "sqli",
         "target": "http://10.0.0.5:8080/login",
         "hypothesis": "Quote triggers a database error",
-        "command": "curl -s \"http://10.0.0.5:8080/login?id=1'\"",
+        "command": "curl -s a",
         "output": "SQL_SYNTAX_MARKER near quote",
         "signal": "SQL_SYNTAX_MARKER",
     }
@@ -399,8 +419,7 @@ def test_verify_confirms_only_with_reproduction_and_clean_control(monkeypatch):
     reproduce = "curl -s \"http://10.0.0.5:8080/login?id=1'\""
     control = "curl -s \"http://10.0.0.5:8080/login?id=1\""
     llm = ScriptedLLM([{
-        "reproduce": reproduce, "attack_input": "1'", "benign_input": "1",
-        "signal": "SQL_SYNTAX_MARKER",
+        "attack_input": "1'", "benign_input": "1", "signal": "SQL_SYNTAX_MARKER",
     }])
     use_llm(monkeypatch, llm)
     calls = patch_shell(monkeypatch, {
@@ -408,10 +427,13 @@ def test_verify_confirms_only_with_reproduction_and_clean_control(monkeypatch):
         control: "HTTP 200 Login form",
     })
     agent = VerifierAgent(authorized_roe(), attack_settings(), default_registry())
-    result = agent.act(verify_state(candidate()))
+    result = agent.act(verify_state(
+        candidate(command=reproduce, output="HTTP 500 SQL_SYNTAX_MARKER near quote")
+    ))
 
-    assert calls == [reproduce, control]
-    assert [c.command for c in result["commands"]] == [reproduce, reproduce, control]
+    # Order: offline reproduction, then control (on clean state), then reproduction.
+    assert calls == [control, reproduce]
+    assert [c.command for c in result["commands"]] == [reproduce, control, reproduce]
     assert "network closed" in result["commands"][0].reason
     rated = [f for f in result["findings"] if f.severity != "info"]
     assert len(rated) == 1
@@ -423,7 +445,7 @@ def test_verify_confirms_only_with_reproduction_and_clean_control(monkeypatch):
     assert finding.evidence.status == "confirmed"
     assert finding.evidence.severity == "high"
     assert "SQL_SYNTAX_MARKER" in finding.evidence.excerpt
-    assert finding.evidence.command == reproduce
+    assert finding.evidence.command == reproduce  # the real command, not a rewrite
     assert candidate()["hypothesis"] in finding.detail
     assert result["context"]["verification_results"][0]["status"] == "confirmed"
     assert result["context"]["verification_results"][0]["reason"] == "reproduced; control clean"
@@ -432,13 +454,13 @@ def test_verify_confirms_only_with_reproduction_and_clean_control(monkeypatch):
 def test_verified_issues_reach_the_chain_timeline_and_audit_log(monkeypatch):
     paths = ("login", "search")  # two issues on one service
     use_llm(monkeypatch, ScriptedLLM([
-        {"reproduce": f"r-{p}", "attack_input": "r-", "benign_input": "c-", "signal": "SIGNAL"}
-        for p in paths
+        {"attack_input": "curl", "benign_input": "echo", "signal": "SIGNAL"} for p in paths
     ]))
-    patch_shell(monkeypatch, {f"r-{p}": "SIGNAL" for p in paths})
+    patch_shell(monkeypatch, {f"curl -s {p}": "SIGNAL" for p in paths})
     roe, settings = authorized_roe(), attack_settings()
     state = verify_state(*(
-        candidate(target=f"http://10.0.0.5:8080/{p}", output="SIGNAL") for p in paths
+        candidate(command=f"curl -s {p}", target=f"http://10.0.0.5:8080/{p}", output="SIGNAL")
+        for p in paths
     ))
     state.update(VerifierAgent(roe, settings, default_registry()).act(state))
 
@@ -473,15 +495,15 @@ def test_verified_location_has_the_form_scanners_report(target, location):
 def test_verify_reproduction_without_signal_stays_unverified(monkeypatch):
     reproduce = "curl -s a"
     llm = ScriptedLLM([{
-        "reproduce": reproduce, "attack_input": "a", "benign_input": "b",
-        "signal": "MISSING_SIGNAL",
+        "attack_input": "a", "benign_input": "b", "signal": "MISSING_SIGNAL",
     }])
     use_llm(monkeypatch, llm)
     calls = patch_shell(monkeypatch, {reproduce: "nothing relevant"})
     agent = VerifierAgent(authorized_roe(), attack_settings(), default_registry())
     result = agent.act(verify_state(candidate(output="earlier MISSING_SIGNAL output")))
 
-    assert calls == [reproduce]
+    # The control (clean "ok") runs first, then the reproduction lacks the signal.
+    assert calls == ["curl -s b", reproduce]
     assert all(f.severity == "info" for f in result["findings"])
     results = result["context"]["verification_results"]
     assert [r["status"] for r in results] == ["unverified"]
@@ -493,8 +515,7 @@ def test_verify_control_containing_signal_stays_unverified(monkeypatch):
     reproduce = "curl -s a"
     control = "curl -s b"
     llm = ScriptedLLM([{
-        "reproduce": reproduce, "attack_input": "a", "benign_input": "b",
-        "signal": "LEAK_MARKER",
+        "attack_input": "a", "benign_input": "b", "signal": "LEAK_MARKER",
     }])
     use_llm(monkeypatch, llm)
     calls = patch_shell(monkeypatch, {
@@ -503,7 +524,7 @@ def test_verify_control_containing_signal_stays_unverified(monkeypatch):
     agent = VerifierAgent(authorized_roe(), attack_settings(), default_registry())
     result = agent.act(verify_state(candidate(output="earlier LEAK_MARKER output")))
 
-    assert calls == [reproduce, control]
+    assert calls == [control]  # the control fails first, so the reproduction never runs
     assert all(f.severity == "info" for f in result["findings"])
     results = result["context"]["verification_results"]
     assert results[0]["status"] == "unverified"
@@ -511,26 +532,35 @@ def test_verify_control_containing_signal_stays_unverified(monkeypatch):
 
 
 @pytest.mark.parametrize("plan,needle", [
-    ({"attack_input": "a", "benign_input": "b", "signal": "XYZ"}, "missing reproduction"),
-    ({"reproduce": "cmd a", "benign_input": "b", "signal": "XYZ"}, "missing attack_input"),
-    ({"reproduce": "cmd a", "attack_input": "a", "signal": "XYZ"}, "missing benign_input"),
-    ({"reproduce": "cmd a", "attack_input": "a", "benign_input": "a", "signal": "XYZ"},
+    ({"benign_input": "b", "signal": "XYZ"}, "missing attack_input"),
+    ({"attack_input": "a", "signal": "XYZ"}, "missing benign_input"),
+    ({"attack_input": "a", "benign_input": "a", "signal": "XYZ"},
      "identical to the attack input"),
-    ({"reproduce": "cmd a", "attack_input": "Z", "benign_input": "b", "signal": "XYZ"},
-     "not a substring"),
-    ({"reproduce": "cmd a", "attack_input": "a", "benign_input": "b", "signal": "XY"},
-     "at least 3 characters"),
+    ({"attack_input": "Z", "benign_input": "b", "signal": "XYZ"}, "not a substring"),
+    ({"attack_input": "a", "benign_input": "b", "signal": "XY"}, "at least 3 characters"),
 ])
 def test_verify_invalid_plan_stays_unverified(monkeypatch, plan, needle):
     llm = ScriptedLLM([plan])
     use_llm(monkeypatch, llm)
     calls = patch_shell(monkeypatch)
     agent = VerifierAgent(authorized_roe(), attack_settings(), default_registry())
-    result = agent.act(verify_state(candidate()))
+    result = agent.act(verify_state(candidate()))  # command "curl -s a"
     assert calls == []
     assert result["context"]["verification_results"][0]["status"] == "unverified"
     assert needle in result["context"]["verification_results"][0]["reason"]
     assert all(f.severity == "info" for f in result["findings"])
+
+
+def test_verify_candidate_without_a_command_stays_unverified(monkeypatch):
+    no_llm = ScriptedLLM([])  # the plan is never requested
+    use_llm(monkeypatch, no_llm)
+    calls = patch_shell(monkeypatch)
+    agent = VerifierAgent(authorized_roe(), attack_settings(), default_registry())
+    result = agent.act(verify_state(candidate(command="")))
+    assert calls == [] and no_llm.calls == []
+    outcome = result["context"]["verification_results"][0]
+    assert outcome["status"] == "unverified"
+    assert "no recorded command" in outcome["reason"]
 
 
 def test_verify_non_json_and_unknown_playbook_stay_unverified(monkeypatch):
@@ -552,20 +582,22 @@ def test_verify_non_json_and_unknown_playbook_stay_unverified(monkeypatch):
     assert no_llm.calls == []
 
 
-def test_verify_command_cap_leaves_control_unrun(monkeypatch):
-    reproduce = "curl -s a"
+def test_verify_command_cap_leaves_the_reproduction_unrun(monkeypatch):
+    control = "curl -s b"
     llm = ScriptedLLM([{
-        "reproduce": reproduce, "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
+        "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
     }])
     use_llm(monkeypatch, llm)
-    calls = patch_shell(monkeypatch, {reproduce: "SIGNAL"})
+    calls = patch_shell(monkeypatch, {control: "clean page"})
     agent = VerifierAgent(
         authorized_roe(), attack_settings(max_commands=2), default_registry()
     )
     result = agent.act(verify_state(candidate(output="earlier SIGNAL output")))
-    assert calls == [reproduce]
+    # Budget covers the offline check and the control, leaving the reproduction unrun.
+    assert calls == [control]
+    reason = result["context"]["verification_results"][0]["reason"]
     assert result["context"]["verification_results"][0]["status"] == "unverified"
-    assert "no command budget was left" in result["context"]["verification_results"][0]["reason"]
+    assert "no command budget was left for the reproduction" in reason
     assert all(f.severity == "info" for f in result["findings"])
     assert any("Stopped because" in f.detail for f in result["findings"])
 
@@ -576,11 +608,10 @@ def test_verify_command_cap_leaves_control_unrun(monkeypatch):
     # A control that failed or stayed silent never showed a clean response.
     (("", 7), ("curl: (7) failed to connect", 7), "did not complete (exit code 7)"),
     (("", 7), ("command timed out", 124), "did not complete (exit code 124)"),
-    (("", 7), ("", 0), "printed nothing"),
 ])
 def test_verify_rejects_a_meaningless_experiment(monkeypatch, offline, control, needle):
     use_llm(monkeypatch, ScriptedLLM([{
-        "reproduce": "curl -s a", "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
+        "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
     }]))
 
     without_network = offline
@@ -601,11 +632,30 @@ def test_verify_rejects_a_meaningless_experiment(monkeypatch, offline, control, 
     assert all(f.severity == "info" for f in result["findings"])
 
 
+def test_verify_confirms_when_the_control_completes_but_prints_nothing(monkeypatch):
+    # A filtered exploit (e.g. ... | grep FLAG) prints only the signal line, so a
+    # neutralized control legitimately prints nothing; that is still a clean control.
+    use_llm(monkeypatch, ScriptedLLM([{
+        "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
+    }]))
+
+    def fake_run_shell(self, command, offline=False):
+        if offline:
+            return SandboxResult(command, 0, "", "")
+        out = "SIGNAL" if command == "curl -s a" else ""
+        return SandboxResult(command, 0, out, "")
+
+    monkeypatch.setattr("nemesis.tools.sandbox.Sandbox.run_shell", fake_run_shell)
+    agent = VerifierAgent(authorized_roe(), attack_settings(), default_registry())
+    result = agent.act(verify_state(candidate(output="earlier SIGNAL output")))
+    assert result["context"]["verification_results"][0]["status"] == "confirmed"
+
+
 @pytest.mark.parametrize("control_has_signal", [False, True])
 def test_verify_reads_the_middle_of_long_output(monkeypatch, control_has_signal):
     page = "x" * 9000 + "SIGNAL" + "y" * 9000
     use_llm(monkeypatch, ScriptedLLM([{
-        "reproduce": "curl -s a", "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
+        "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
     }]))
     patch_shell(monkeypatch, {
         "curl -s a": page, "curl -s b": page if control_has_signal else "z" * 18000,
@@ -622,7 +672,7 @@ def test_verify_reads_the_middle_of_long_output(monkeypatch, control_has_signal)
 
 def test_verify_dry_run_never_executes_shell(monkeypatch):
     llm = ScriptedLLM([{
-        "reproduce": "curl -s a", "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
+        "attack_input": "a", "benign_input": "b", "signal": "SIGNAL",
     }])
     use_llm(monkeypatch, llm)
     monkeypatch.setattr(
@@ -644,7 +694,7 @@ def test_verify_dry_run_never_executes_shell(monkeypatch):
 
 def test_verify_signal_must_appear_in_candidates_recorded_output(monkeypatch):
     llm = ScriptedLLM([{
-        "reproduce": "curl -s a", "attack_input": "a", "benign_input": "b", "signal": "INVENTED",
+        "attack_input": "a", "benign_input": "b", "signal": "INVENTED",
     }])
     use_llm(monkeypatch, llm)
     calls = patch_shell(monkeypatch)

@@ -202,12 +202,16 @@ playbook. Playbooks cover web attacks only: SQL injection, SSTI, IDOR, XSS,
 SSRF, unrestricted file upload and OS command injection. Severity assigned to a
 verified finding comes from the playbook metadata, never from the model.
 
-Verification is separate from attack. `VerifierAgent` asks for a reproduction
-command, a negative control and a literal signal (3+ characters). A candidate
-is confirmed only if the signal appears in the reproduction output, is absent
+Verification is separate from attack. The reproduction is the candidate's own
+recorded command, re-run as-is in the same sandbox (so files and sessions it
+left behind are still there); `VerifierAgent` asks the model only for the attack
+input inside it, a benign replacement and a literal signal (3+ characters), and
+builds the negative control by substituting that one input. A candidate is
+confirmed only if the signal appears in the reproduction output, is absent
 from the control output, and appears in the candidate's recorded output. The
-control must exit with status 0 and print something, because a failed control
-proves nothing. Before that, the reproduction runs once with the firewall closed:
+control must exit with status 0, because a control that failed to complete proves
+nothing; an empty control is clean. Before that, the reproduction runs once with
+the firewall closed:
 if it prints the signal then, the signal did not come from the target. All three
 commands run through the same audited free-shell gate and count against the
 command/time budget. The attack loop therefore stops early: it keeps three commands

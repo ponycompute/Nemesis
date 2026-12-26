@@ -43,6 +43,13 @@ released yet.
 
 ### Fixed
 
+- Verification re-runs the candidate's own recorded command instead of a model-written
+  reproduction, and derives the negative control by substituting only the attack input,
+  so a flag captured by a stateful multi-step attack is reproduced instead of lost to a
+  simpler rewrite that no longer reaches it. A direct capture that ends the attack loop
+  is routed to verification via its signal. An SSRF playbook was added, the authorized
+  free shell is named in the agent context so the report no longer calls it unauthorized,
+  and impact analysis receives the confirmed evidence.
 - `nemesis run`, `benchmark xbow` and `mcp serve` no longer ignore `NEMESIS_DRY_RUN`,
   `NEMESIS_PLANNER`, `NEMESIS_PROFILE` and `NEMESIS_CATALOG_PATH` when the matching
   option is not given. An MCP client cannot turn off the operator's `NEMESIS_DRY_RUN`.

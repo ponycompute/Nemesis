@@ -185,10 +185,11 @@ gate and sandbox:
 - **Iterative web attack loop.** A model plans hypothesis → attempt → result
   steps against in-scope targets, choosing from bundled web playbooks loaded on
   demand: `sqli`, `ssti`, `idor`, `xss`, `ssrf`, `file_upload`, `command_injection`.
-- **Reproduction + negative-control verification.** A separate verifier repeats
-  the candidate signal and runs a benign control. A finding is rated only when
-  the signal appears in the reproduction, is absent from a control that
-  completed, and was present in the candidate's recorded output. The
+- **Reproduction + negative-control verification.** A separate verifier re-runs
+  the candidate's own command and a benign control built by changing only its
+  attack input. A finding is rated only when the signal appears in the
+  reproduction, is absent from a control that completed, and was present in the
+  candidate's recorded output. The
   reproduction also runs once with the network closed, and must not print the
   signal then. Severity comes from the playbook,
   never from the model.
