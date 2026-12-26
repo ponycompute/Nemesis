@@ -32,3 +32,7 @@ released yet.
 - `nmap` inside the confined sandbox (#6).
 - Mistyped RoE files and unsafe catalog entries are refused (#9).
 - Problems found by a full engagement against lab targets (#11).
+- Provider keys in `.env` are used, as the install steps say; before, only
+  exported variables were.
+- A model reply that is refused or empty is reported as such, instead of as an
+  empty analysis or an invalid planner choice.

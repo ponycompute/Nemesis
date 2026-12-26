@@ -15,6 +15,10 @@ from typing import Any
 from .config import Settings
 
 
+class NoReplyError(RuntimeError):
+    """The provider answered, but without a usable reply."""
+
+
 class LLM:
     """Provider-agnostic chat client for a single agent role."""
 
@@ -32,13 +36,26 @@ class LLM:
         # Imported lazily so the package imports (and tests) without LiteLLM or
         # API keys present. Real calls require ``pip install litellm`` + creds.
         import litellm
+        from dotenv import load_dotenv
+
+        # LiteLLM reads provider keys from the environment only, not from ``.env``.
+        # Variables that are already set win.
+        load_dotenv(".env")
 
         full = [{"role": "system", "content": system}, *messages]
         options = {}
         if self.settings.temperature is not None:
             options["temperature"] = self.settings.temperature
         resp = litellm.completion(model=self.model, messages=full, **options)
-        return resp["choices"][0]["message"]["content"] or ""
+        choice = resp["choices"][0]
+        reason = choice.get("finish_reason")
+        text = choice["message"]["content"]
+        # A refusal is a successful response, so without this it would pass for an answer.
+        if reason == "content_filter":
+            raise NoReplyError("the provider's safety filter declined the request")
+        if not text:
+            raise NoReplyError(f"the reply was empty, finish reason: {reason}")
+        return text
 
 
 def describe_error(exc: Exception) -> str:
