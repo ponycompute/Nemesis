@@ -48,6 +48,7 @@ class Tool:
     targets: str = "any"    # any | host (one host only) | range (networks only)
     opts: str = ""          # fills ``{opts}``
     web: bool = False       # an HTTP tool: runs per web endpoint (host:port), not bare host
+    tls: bool = False       # a TLS tool: runs per TLS service, given as host:port
 
     def __post_init__(self) -> None:
         if not (MIN_INTENSITY <= self.intensity <= MAX_INTENSITY):
@@ -91,6 +92,10 @@ class Tool:
         # a range tool. It is handed a URL, so its template must build one.
         if self.web and self.targets == "range":
             raise ValueError(f"tool {self.name!r}: a web tool cannot have targets: range")
+        if self.tls and self.targets == "range":
+            raise ValueError(f"tool {self.name!r}: a tls tool cannot have targets: range")
+        if self.web and self.tls:  # one takes a URL, the other host:port
+            raise ValueError(f"tool {self.name!r}: web and tls cannot both be true")
 
     def accepts(self, is_range: bool) -> bool:
         """Whether the tool works on a range (or, if false, on a single host)."""

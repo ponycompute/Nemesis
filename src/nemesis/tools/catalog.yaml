@@ -17,6 +17,9 @@
 #                           web endpoint, and {target} is a URL (scheme, host and
 #                           port), so apps on any port — not just 80 — are tested.
 #                           A service scan's open HTTP ports feed these tools
+#   tls:                    true for a TLS tool. It is run once per TLS service a
+#                           scan found (port 443 is always tried), whatever the
+#                           protocol inside, and {target} is host:port
 #   opts:                   fixed text for {opts}, required if the template has it
 #   template:               command template; {target} (and optional {opts})
 #                           are filled in. Execution is still scope-gated and
@@ -54,6 +57,7 @@ tools:
     intensity: 1
     summary: Inspect TLS/SSL configuration
     targets: host
+    tls: true
     template: "sslscan {target}"
 
   # --- intensity 2: active recon ---

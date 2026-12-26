@@ -93,9 +93,10 @@ messages accumulate across the run.
   pluggable **planner** (see below), under a hard step cap that bounds every run.
 - **Recon** — runs the catalog's recon tools on concrete in-scope hosts/CIDRs;
   never needs exploitation authorization. Live hosts it finds in an approved range
-  are put in `context` for later checks, and so are the HTTP(S) services a port
+  are put in `context` for later checks, and so are the HTTP and TLS services a port
   scan reports: web tools (`web: true`) run against each discovered endpoint as a
-  URL, so a web app on any port — not only `:80` — is tested (see "Web endpoints").
+  URL, so a web app on any port — not only `:80` — is tested (see "Web endpoints"),
+  and TLS tools (`tls: true`) against each TLS service (see "TLS services").
 - **Exploit** — runs the catalog's exploit-phase checks; inert unless `allow_exploitation` is true; otherwise it only
   reports candidate issues for operator review.
 - **Post-exploit** — reasons about demonstrated impact; does not pivot or persist
@@ -140,7 +141,8 @@ Tools live in a YAML **catalog** (`tools/catalog.yaml`, or a file passed via
 without code changes. Each entry has a `name`, `phase`, a one-line `summary`, a
 command `template`, an **intensity** (1–5), and a `requires_exploitation` flag.
 Optional fields are `targets` (what the tool can be pointed at), `opts` (fixed
-text for an `{opts}` placeholder), and `web` (an HTTP tool; see "Web endpoints").
+text for an `{opts}` placeholder), `web` (an HTTP tool; see "Web endpoints") and
+`tls` (a TLS tool; see "TLS services").
 
 Intensity is a second, independent limit alongside scope. A tool runs only when
 **both** hold:
@@ -171,6 +173,21 @@ output are used, never reverse-DNS names, and only the `http`-labelled ports —
 and every resulting command still passes the unchanged scope and egress gates.
 `tool_loop.endpoint_url` builds the URLs and drops default ports so the baseline
 and a discovered `:80` are not tested twice.
+
+### TLS services
+
+A tool marked `tls: true` (e.g. `tls_check`) targets one TLS service, so its
+`{target}` is `host:port`. It runs on port 443 of each host, plus every port where
+nmap completed a TLS handshake (`ssl/http`, `ssl/imap`, `ssl/unknown`), so HTTPS on
+`:8443` and mail or directory services are checked too. The port is always written
+out, so the scope gate sees it and excluding `host:443` keeps the check away.
+
+Two kinds of service are not found: ones on ports the port scan does not cover
+(nmap's default is its 1,000 most common), and ones that switch to TLS after a
+plain-text start (STARTTLS), which nmap lists under their plain name.
+
+A custom catalog written before this option needs `tls: true` on its TLS tool;
+without it, the tool still runs once per host on its own default port.
 
 ## Evidence and severity
 

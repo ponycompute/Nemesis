@@ -55,6 +55,11 @@ def _registry_from_data(data: object, source: str) -> ToolRegistry:
             raise CatalogError(
                 f"{source}: tool {name!r}: web must be true or false without quotes"
             )
+        tls = entry.get("tls", False)
+        if not isinstance(tls, bool):
+            raise CatalogError(
+                f"{source}: tool {name!r}: tls must be true or false without quotes"
+            )
         try:
             tool = Tool(
                 name=name,
@@ -66,6 +71,7 @@ def _registry_from_data(data: object, source: str) -> ToolRegistry:
                 targets=str(entry.get("targets", "any")),
                 opts=str(entry.get("opts", "")),
                 web=web,
+                tls=tls,
             )
         except ValueError as exc:
             raise CatalogError(f"{source}: {exc}") from exc
