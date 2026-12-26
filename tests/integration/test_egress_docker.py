@@ -1,4 +1,4 @@
-"""Checks the egress policy against real containers.
+"""Checks the egress policy, and a whole engagement, against real containers.
 
 Needs Docker and the images built from ``docker/docker-compose.yml``, and
 recreates the ``nemesis-*`` containers. Run it with:
@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from nemesis.config import load_settings
+from nemesis.graph import Engine
 from nemesis.roe import RulesOfEngagement
 from nemesis.tools.egress import EgressPolicy
 from nemesis.tools.sandbox import Sandbox
@@ -25,6 +26,8 @@ COMPOSE = ["compose", "-p", "nemesis-test", "-f",
            str(Path(__file__).parents[2] / "docker" / "docker-compose.yml")]
 NETWORK = "nemesis-test_sandbox-net"
 IN, OUT = "nemesis-test-in", "nemesis-test-out"
+VULNERABLE = "nemesis-test-vulnerable"
+VULNERABLE_IMAGE = "vulhub/openssl:1.0.1c-with-nginx"  # a lab image with Heartbleed
 
 # Serves its own name, and redirects /go to the address given as an argument.
 SERVER = """
@@ -132,3 +135,40 @@ def test_nmap_works_without_privileges_or_dns(sandbox, addresses):
     sandbox.settings.command_timeout = 60
     result = sandbox.run(f"nmap -sV -Pn -p 8000 {addresses[0]}")
     assert "8000/tcp open" in result.output, result.output
+
+
+def test_timed_out_tool_does_not_keep_running(sandbox, addresses):
+    sandbox.settings.command_timeout = 2
+    # Port 8000 answers, so nmap is still busy with its probes after two seconds.
+    result = sandbox.run(f"nmap -sV --version-all --scan-delay 500ms {addresses[0]}")
+    assert result.exit_code == 124, result.output
+    assert "nmap" not in docker("top", "nemesis-sandbox").stdout
+
+
+def test_engagement_against_a_vulnerable_server(addresses, monkeypatch):
+    """The whole pipeline with real tools; only the model is replaced."""
+    out_ip = addresses[1]
+    docker("run", "-d", "--rm", "--name", VULNERABLE, "--network", NETWORK, VULNERABLE_IMAGE)
+    try:
+        ip = f'{{{{(index .NetworkSettings.Networks "{NETWORK}").IPAddress}}}}'
+        target = docker("inspect", "-f", ip, VULNERABLE).stdout.strip()
+        monkeypatch.setattr("nemesis.llm.LLM.complete", lambda *a: "(commentary)")
+        roe = RulesOfEngagement.from_dict(dict(
+            engagement="t", operator="op", in_scope=[target], out_of_scope=[out_ip],
+            allow_exploitation=True, max_intrusiveness=3,
+        ))
+        before = docker("logs", OUT).stderr
+        state = Engine(roe, load_settings(command_timeout=120)).run("Find known issues")
+    finally:
+        docker("rm", "-f", VULNERABLE, check=False)
+
+    outcomes = {c.tool: c.outcome for c in state["commands"]}
+    assert outcomes == dict.fromkeys(
+        ["port_scan", "http_fingerprint", "tls_check", "dir_enum", "vuln_scan", "web_scan"],
+        "completed",
+    ), state["report"]
+    rated = [f for f in state["findings"] if f.severity != "info"]
+    assert any(f.severity == "high" and "Heartbleed" in f.title for f in rated), state["report"]
+    assert all(f.evidence and f.evidence.excerpt for f in rated)
+    assert "\x1b" not in state["report"]
+    assert docker("logs", OUT).stderr == before  # the excluded host saw no request

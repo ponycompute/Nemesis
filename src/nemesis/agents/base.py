@@ -12,14 +12,25 @@ system prompt via :meth:`system_prompt`.
 
 from __future__ import annotations
 
+from collections import Counter
+from typing import TYPE_CHECKING
+
 from ..config import Settings
-from ..llm import make_llm
+from ..llm import describe_error, make_llm
 from ..roe import RulesOfEngagement, ScopeError
 from ..state import CommandRecord, EngagementState, Finding
-from ..tools.discovery import live_hosts
+from ..tools.discovery import live_hosts, reached_nothing
 from ..tools.evidence import extract_evidence
 from ..tools.registry import Tool, ToolRegistry
 from ..tools.sandbox import Sandbox
+
+if TYPE_CHECKING:
+    from .planner import Planner
+
+
+def quoted(text: str) -> str:
+    """A model's text as a Markdown quote, so its headings cannot pass for the report's."""
+    return "\n".join(f"> {line}".rstrip() for line in text.splitlines())
 
 
 class Agent:
@@ -48,6 +59,7 @@ class Agent:
         return (
             f"Objective: {state.get('objective', '')}\n"
             f"Approved scope: {', '.join(self.roe.in_scope)}\n"
+            f"Excluded, never tested: {', '.join(self.roe.out_of_scope) or '(none)'}\n"
             f"Exploitation allowed: {self.roe.allow_exploitation}\n"
             f"Available tools:\n"
             f"{self.registry.catalog(self.roe.allow_exploitation, self.roe.max_intrusiveness)}\n"
@@ -101,10 +113,31 @@ class Agent:
             command=command, allowed=True, executed=executed,
             tool=tool_name, intensity=intensity,
             exit_code=result.exit_code if executed else None,
+            unreachable=executed and reached_nothing(command, result.output),
             output=result.output[:4000],
             evidence=extract_evidence(command, result.stdout) if executed else [],
             hosts=live_hosts(command, result.stdout) if executed else [],
         )
+
+    def ask(self, content: str) -> str:
+        """The model's commentary. A failed call must not lose the engagement's record."""
+        try:
+            return self.llm.complete(
+                self.system_prompt(), [{"role": "user", "content": content}]
+            )
+        except Exception as exc:
+            return f"(No model commentary: {describe_error(exc)}.)"
+
+    def fallback_findings(self, planner: Planner) -> list[Finding]:
+        """A note if the planner could not use the model, so the report never hides it."""
+        reasons = Counter(planner.take_fallbacks())
+        if not reasons or self.settings.dry_run:  # a dry run never asks a model
+            return []
+        return [self.note(
+            "", f"Planner fallback: {reasons.total()} decision(s) not made by the model",
+            "The deterministic order was used instead because "
+            + "; ".join(f"{why} ({n}x)" for why, n in reasons.items()) + ".",
+        )]
 
     def note(self, target: str, title: str, detail: str, severity: str = "info") -> Finding:
         return Finding(

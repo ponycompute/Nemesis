@@ -79,6 +79,8 @@ class FakeDocker:
         out = ""
         if argv[1] == "inspect":
             out = json.dumps([{"Id": "abc"}, {"Id": "def", "HostConfig": self.host}])
+        if not kwargs.get("text"):  # the sandbox reads the tool's raw bytes
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
         return subprocess.CompletedProcess(argv, 0, out, "")
 
     @property

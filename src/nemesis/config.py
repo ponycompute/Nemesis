@@ -26,7 +26,7 @@ class Profile(str, Enum):
 # Role -> model for each profile. Model strings are LiteLLM identifiers, so any
 # provider LiteLLM supports (Anthropic, OpenAI, Gemini, Ollama, ...) works here.
 _STRONG = "claude-opus-4-8"
-_MID = "claude-sonnet-4-5"
+_MID = "claude-sonnet-5-5"
 _CHEAP = "claude-haiku-4-5"
 
 MODEL_PROFILES: dict[Profile, dict[str, str]] = {
@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="NEMESIS_", env_file=".env", extra="ignore")
 
     profile: Profile = Profile.ECO
+    # One LiteLLM model for every role, e.g. "ollama_chat/qwen3". None => the profile's.
+    model: str | None = None
 
     # Tool catalog (YAML). None => the catalog bundled with the package.
     catalog_path: str | None = None
@@ -69,10 +71,12 @@ class Settings(BaseSettings):
     # "model" (LLM chooses the next phase and check, bounded by the RoE gate and caps).
     planner: Literal["sequential", "model"] = "sequential"
 
-    # Temperature for model calls
-    temperature: float = 0.2
+    # Sampling temperature. None => not sent, because many models refuse the parameter.
+    temperature: float | None = None
 
     def model_for(self, role: str) -> str:
+        if self.model:
+            return self.model
         table = MODEL_PROFILES[self.profile]
         return table.get(role, table["default"])
 

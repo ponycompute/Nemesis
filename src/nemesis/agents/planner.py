@@ -18,7 +18,8 @@ planning safe:
   it never writes a command or a target, and never executes anything. All actions still
   run through the specialist agents and the RoE-gated sandbox.
 - Each engagement phase, and each check, runs at most once, so the graph always terminates.
-- Any invalid/unparseable model output falls back to the deterministic choice.
+- Any invalid/unparseable model output falls back to the deterministic choice, and
+  the report says so.
 - The hard caps on steps and commands apply regardless of planner.
 """
 
@@ -28,7 +29,7 @@ import json
 from dataclasses import dataclass
 
 from ..config import Settings
-from ..llm import LLM, make_llm
+from ..llm import LLM, describe_error, make_llm
 from ..roe import RulesOfEngagement
 from ..state import EngagementState
 from ..tools.registry import Tool
@@ -64,6 +65,14 @@ class Action:
 
 class Planner:
     """Chooses the next agent to run (or ``"reporter"`` to finish), and the next check."""
+
+    def __init__(self) -> None:
+        self._fallbacks: list[str] = []
+
+    def take_fallbacks(self) -> list[str]:
+        """Why any decision since the last call was not the model's own."""
+        taken, self._fallbacks = self._fallbacks, []
+        return taken
 
     def choose_action(
         self, state: EngagementState, phase: str, actions: list[Action]
@@ -101,6 +110,7 @@ class ModelPlanner(Planner):
     """
 
     def __init__(self, roe: RulesOfEngagement, settings: Settings, llm: LLM | None = None):
+        super().__init__()
         self.roe = roe
         self.settings = settings
         self.llm = llm or make_llm("orchestrator", settings)
@@ -142,10 +152,13 @@ class ModelPlanner(Planner):
             raw = self.llm.complete(self._system(), [{"role": "user",
                                     "content": self._prompt(state, remaining)}])
             choice = self._parse(raw, remaining)
-        except Exception:
+            problem = "the reply named no available phase"
+        except Exception as exc:
             choice = None
+            problem = describe_error(exc)
 
         if choice is None:
+            self._fallbacks.append(problem)
             return self._fallback.choose_next(state)
         return choice
 
@@ -158,12 +171,18 @@ class ModelPlanner(Planner):
                 "role": "user", "content": self._action_prompt(state, phase, offered),
             }])
             choice = self._json(raw).get("run")
-        except Exception:
+            problem = "the reply named no available check"
+        except ValueError:
             choice = None
+            problem = "the reply was not a JSON object"
+        except Exception as exc:
+            choice = None
+            problem = describe_error(exc)
         if choice == "done":
             return None
         if type(choice) is int and 1 <= choice <= len(offered):
             return offered[choice - 1]
+        self._fallbacks.append(problem)
         return self._fallback.choose_action(state, phase, actions)
 
     def _action_system(self) -> str:

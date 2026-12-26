@@ -21,7 +21,7 @@ from ..config import Settings
 from ..roe import RulesOfEngagement, Target
 from ..state import CommandRecord, EngagementState, Finding
 from ..tools.registry import ToolRegistry
-from .base import Agent
+from .base import Agent, quoted
 from .planner import Action, make_planner
 
 _MAX_LISTED = 20
@@ -114,6 +114,7 @@ class ToolAgent(Agent):
 
         analysis = self._analyse(state, records, findings)
         findings.append(self._summary(records, analysis))
+        findings += self.fallback_findings(self.planner)
         if remaining:
             listed = [f"{a.tool.name} on {a.target}" for a in remaining[:_MAX_LISTED]]
             if len(remaining) > _MAX_LISTED:
@@ -148,11 +149,10 @@ class ToolAgent(Agent):
         output = "\n\n".join(
             f"$ {r.command}\n({r.outcome})\n{r.output[:share]}" for r in ran
         )
-        return self.llm.complete(self.system_prompt(), [{
-            "role": "user",
-            "content": f"{self._ctx(state)}\n\nEvidence:\n{rated or '(none)'}\n\n"
-                       f"Tool output:\n{output}",
-        }])
+        return self.ask(
+            f"{self._ctx(state)}\n\nEvidence:\n{rated or '(none)'}\n\n"
+            f"Tool output:\n{output}"
+        )
 
     def _summary(self, records: list[CommandRecord], analysis: str) -> Finding:
         """One note on how the phase went, so an incomplete check never reads as clean."""
@@ -177,5 +177,5 @@ class ToolAgent(Agent):
             )
         if analysis:
             # Commentary: it is kept, but never sets severity.
-            detail += f" Model analysis (not evidence): {analysis}"
+            detail += f" Model analysis (not evidence):\n\n{quoted(analysis)}\n"
         return self.note(self._target(), title, detail)
