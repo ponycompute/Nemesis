@@ -41,7 +41,8 @@ safety controls in the architecture itself, not in a disclaimer:
   informational.
 - **Dry-run first.** `--dry-run` validates and logs the whole plan without
   executing anything.
-- **Step cap.** Autonomous runs are hard-bounded so they cannot loop unbounded.
+- **Hard caps.** Steps and commands are bounded, so autonomous runs cannot loop
+  forever. The report lists any check that was left out.
 
 ## Architecture at a glance
 
@@ -210,10 +211,11 @@ the built images).
 ## Roadmap
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#roadmap). Model-driven
-planning has an initial version (`nemesis run … --planner model`: an LLM picks
-the next phase and may finish early, bounded by the RoE gate and step cap).
+planning (`nemesis run … --planner model`) lets an LLM pick the next phase and the
+next check from the permitted ones, and finish early. By default every permitted
+check runs, in a fixed order.
 The MCP server (`nemesis mcp serve`) lets other agents drive Nemesis with all
-gates enforced. Near-term: a richer per-tool planning loop, a reproducible
+gates enforced. Near-term: a reproducible
 audit-report/timeline exporter, and a Neo4j attack-chain graph.
 
 ## License

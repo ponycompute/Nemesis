@@ -125,6 +125,9 @@ def test_audit_records_tool_name_for_recon():
     ({"requires_exploitation": "false"}, "requires_exploitation"),
     ({"intensity": "1"}, "intensity"),
     ({"intensity": True}, "intensity"),
+    ({"targets": "hosts"}, "targets"),
+    ({"template": "ffuf -u http://{target}/FUZZ -w {opts}"}, "opts"),
+    ({"opts": "-p 80"}, "opts"),
 ])
 def test_load_catalog_rejects_unsafe_entry(tmp_path, fields, message):
     entry = {"name": "x", "phase": "recon", "summary": "s", "template": "nmap {target}"}
@@ -140,5 +143,7 @@ def test_catalog_without_the_default_tools_does_not_crash():
     settings = load_settings(profile=Profile.TEST, dry_run=True)
     roe = make_roe(allow_exploitation=True, max_intrusiveness=5)
     state = Engine(roe, settings, reg).run("obj")
-    titles = {f.title for f in state["findings"]}
-    assert {"Recon not performed", "Vulnerability check not performed"} <= titles
+    assert [c.tool for c in state["commands"]] == ["solo"]
+    assert "Vulnerability checks: none available for this scope and catalog" in {
+        f.title for f in state["findings"]
+    }

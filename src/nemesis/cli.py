@@ -110,7 +110,7 @@ def run(
 
     cmds = state.get("commands", [])
     blocked = [c for c in cmds if not c.allowed]
-    console.print(f"Commands: {len(cmds)} total, {len(blocked)} blocked (out of scope).")
+    console.print(f"Commands: {len(cmds)} total, {len(blocked)} blocked by the RoE.")
 
 
 @app.command("tools")

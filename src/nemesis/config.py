@@ -64,8 +64,9 @@ class Settings(BaseSettings):
 
     # Orchestration guardrails
     max_steps: int = 40         # hard cap on autonomous agent steps per objective
-    # Planning strategy: "sequential" (deterministic pipeline) or "model"
-    # (LLM chooses the next phase, bounded by the RoE gate and step cap).
+    max_commands: int = 40      # hard cap on commands per objective
+    # Planning strategy: "sequential" (deterministic: every permitted check) or
+    # "model" (LLM chooses the next phase and check, bounded by the RoE gate and caps).
     planner: Literal["sequential", "model"] = "sequential"
 
     # Temperature for model calls
