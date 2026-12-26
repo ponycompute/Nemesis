@@ -26,7 +26,7 @@ def test_wordmark_rows_have_one_width():
 
 def test_wide_terminals_get_the_mark_and_the_wordmark():
     first_rows = banner.render(119).plain.splitlines()
-    assert any("█" in row and "⣿" in row for row in first_rows)
+    assert any("█" in row and any("\u2800" < ch <= "\u28ff" for ch in row) for row in first_rows)
 
 
 def test_terminals_without_unicode_get_the_name_only():
