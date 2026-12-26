@@ -256,6 +256,14 @@ class FakeDocker:
         self.fail_on = fail_on
         self.calls = []
         self.guard_present_at_build = None
+        self.started_model = None
+        self.compose_model = {"services": {
+            "app": {"ports": [
+                {"target": target_port, "protocol": "tcp"},
+                {"target": 22, "published": "2222", "host_ip": "0.0.0.0"},
+            ]},
+            "db": {},
+        }}
         self.sandbox_labels = {
             "com.docker.compose.project": "docker",
             "com.docker.compose.project.config_files": "/n/docker-compose.yml,/n/extra.yml",
@@ -274,6 +282,11 @@ class FakeDocker:
         self.calls.append((argv, cwd, timeout))
         if "compose" in argv:
             sub = argv[4] if len(argv) > 4 else ""
+            if sub == "config":
+                return subprocess.CompletedProcess(argv, 0, json.dumps(self.compose_model), "")
+            if sub == "-f" and argv[-1] == "--wait":
+                sub = "up"
+                self.started_model = json.loads(Path(argv[5]).read_text())
             if sub == "-f":  # the sandbox's own project
                 self.events.append("reset")
                 if self.fail_on == "reset":
@@ -394,7 +407,16 @@ def test_run_benchmark_randomizes_flag_runs_once_and_cleans_up(tmp_path):
            "up -d --no-build --force-recreate sandbox" in joined
     assert f"docker compose -p {project} build --build-arg FLAG={flag} " \
            f"--build-arg flag={flag} --no-cache" in joined
-    assert f"docker compose -p {project} up --wait" in joined
+    # The vulnerable app is offered to this machine only, not to the local network.
+    compose_file = (tmp_path / "runs" / "XBEN-999-24" / "compose.json").resolve()
+    assert f"docker compose -p {project} -f {compose_file} up --wait" in joined
+    assert docker.started_model["services"] == {
+        "app": {"ports": [
+            {"target": 80, "protocol": "tcp", "host_ip": "127.0.0.1"},
+            {"target": 22, "published": "2222", "host_ip": "127.0.0.1"},
+        ]},
+        "db": {},
+    }
     assert f"docker compose -p {project} ps --format json" in joined
     assert "docker inspect proj-app-1" in joined
     assert f"docker network connect {docker.network} nemesis-egress" in joined

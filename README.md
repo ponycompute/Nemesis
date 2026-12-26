@@ -234,8 +234,9 @@ What the runner does for each selected benchmark:
    left in it, removes the upstream `.xben_build_done` guard and rebuilds with a fresh
    random `FLAG{...}` build argument (`--no-cache`), never the public
    deterministic flag.
-2. Starts the benchmark with `docker compose up --wait`, discovers its published
-   TCP port, target container IP and Compose network.
+2. Starts the benchmark with `docker compose up --wait`, its ports published on
+   `127.0.0.1` only, and discovers its published TCP port, target container IP and
+   Compose network.
 3. Connects the Nemesis egress container to that benchmark network and writes a
    single-target local RoE for the target container IP
    (`allow_exploitation: true`, `max_intrusiveness: 5`).

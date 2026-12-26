@@ -231,6 +231,9 @@ single-shot:
   container from its own Compose project, so files and background processes of an
   earlier run cannot help or disturb the next. If that fails, the benchmark is an
   `error` and does not run.
+- **Local ports only.** Upstream Compose files publish the vulnerable app on every
+  interface. The runner starts the resolved Compose model with every port bound to
+  `127.0.0.1` instead, and keeps that file as `compose.json` with the results.
 - **Randomized flags.** The runner removes `.xben_build_done`, rebuilds each
   benchmark with `--no-cache --build-arg FLAG=... --build-arg flag=...` using a
   fresh `FLAG{64 hex chars}` from `secrets.token_hex`, starts the stack with

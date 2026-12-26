@@ -7,8 +7,9 @@ benchmark it:
    run is left, then removes the upstream ``.xben_build_done`` guard and rebuilds
    with a fresh random ``FLAG{...}`` build argument (never the public
    deterministic flag);
-2. starts the benchmark's Compose stack, waits for its published ports, and
-   finds the target container's address on its Compose network;
+2. starts the benchmark's Compose stack with its ports published on this machine
+   only, waits for them, and finds the target container's address on its Compose
+   network;
 3. attaches the Nemesis egress container to that network, so the sandbox can
    reach only the target container IP through the existing egress firewall;
 4. creates a local, single-target RoE authorizing exploitation at intensity 5;
@@ -545,9 +546,35 @@ class XbowRunner:
         )
         _require_ok(proc, f"{benchmark.id}: docker compose build")
 
-    def _up(self, benchmark: Benchmark) -> None:
+    def _local_compose_file(self, benchmark: Benchmark) -> Path:
+        """The benchmark's resolved Compose model, with ports open to this machine only.
+
+        The upstream files publish on every interface, which would offer the
+        vulnerable app to the whole local network.
+        """
         proc = self._docker(
-            self._compose(benchmark, "up", "--wait")[1:],
+            self._compose(benchmark, "config", "--format", "json")[1:],
+            benchmark.path,
+            timeout=_COMPOSE_TIMEOUT,
+        )
+        _require_ok(proc, f"{benchmark.id}: docker compose config")
+        try:
+            model = json.loads(proc.stdout)
+            for service in model["services"].values():
+                for port in service.get("ports") or []:
+                    port["host_ip"] = "127.0.0.1"
+        except (ValueError, LookupError, TypeError, AttributeError) as exc:
+            raise BenchmarkError(
+                f"{benchmark.id}: cannot read docker compose config output: {exc}"
+            ) from exc
+        path = (self.work_dir / benchmark.id / "compose.json").resolve()
+        path.write_text(json.dumps(model, indent=2) + "\n", encoding="utf-8")
+        return path
+
+    def _up(self, benchmark: Benchmark) -> None:
+        path = self._local_compose_file(benchmark)
+        proc = self._docker(
+            self._compose(benchmark, "-f", str(path), "up", "--wait")[1:],
             benchmark.path,
             timeout=_COMPOSE_TIMEOUT,
         )
