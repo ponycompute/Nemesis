@@ -1,4 +1,4 @@
-//! The startup logo, made from `docs/assets/logo-dark.png` by `assets/make_logo.py`.
+//! The logo on the setup screen, made by `assets/make_logo.py`.
 
 use std::time::Duration;
 
@@ -8,9 +8,7 @@ use ratatui::text::{Line, Span};
 use crate::ui::RED;
 
 /// How long the logo takes to draw itself, left to right.
-const REVEAL: Duration = Duration::from_millis(900);
-/// When the logo gives way to the setup screen.
-pub const SPLASH: Duration = Duration::from_millis(2600);
+const REVEAL: Duration = Duration::from_millis(700);
 
 pub struct Logo {
     pub width: u16,
@@ -18,17 +16,17 @@ pub struct Logo {
     source: &'static str,
 }
 
-/// Largest first.
+/// Largest first: the emblem with the name, then the name alone.
 const LOGOS: [Logo; 2] = [
     Logo {
-        width: 100,
+        width: 103,
         height: 14,
-        source: include_str!("../assets/logo-100.txt"),
+        source: include_str!("../assets/logo-full.txt"),
     },
     Logo {
-        width: 76,
-        height: 10,
-        source: include_str!("../assets/logo-76.txt"),
+        width: 72,
+        height: 8,
+        source: include_str!("../assets/logo-name.txt"),
     },
 ];
 
@@ -88,18 +86,18 @@ mod tests {
 
     #[test]
     fn picks_the_largest_logo_that_fits() {
-        assert_eq!(fitting(120, 40).unwrap().width, 100);
-        assert_eq!(fitting(80, 24).unwrap().width, 76);
+        assert_eq!(fitting(120, 40).unwrap().width, 103);
+        assert_eq!(fitting(80, 24).unwrap().width, 72);
         assert!(fitting(60, 24).is_none());
         assert!(fitting(120, 5).is_none());
     }
 
     #[test]
     fn draws_itself_from_left_to_right() {
-        let logo = fitting(100, 40).unwrap();
+        let logo = fitting(120, 40).unwrap();
         let width = |t| logo.lines(t).iter().map(Line::width).max().unwrap();
         assert_eq!(width(Duration::ZERO), 0);
-        assert!(width(REVEAL / 2) <= 50);
-        assert!(width(SPLASH) > 90);
+        assert!(width(REVEAL / 2) <= usize::from(logo.width).div_ceil(2));
+        assert!(width(REVEAL) > 90);
     }
 }

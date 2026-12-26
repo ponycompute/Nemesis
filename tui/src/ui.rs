@@ -1,9 +1,7 @@
 //! Draws the screens.
 
-use std::time::Instant;
-
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Paragraph, Wrap};
@@ -13,54 +11,38 @@ use crate::logo;
 
 /// The logo's red, from the 256-color palette because not every terminal has true color.
 pub const RED: Color = Color::Indexed(160);
-const TAGLINE: &str = "Autonomous red team agents for authorized security testing";
 /// Width of the label column on the setup screen.
 const LABELS: u16 = 14;
+/// Rows the setup form needs: its settings, a border, and a blank line above two of help.
+const FORM: u16 = Field::ALL.len() as u16 + 5;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    if let Screen::Splash(since) = app.screen {
-        return splash(frame, since);
-    }
+    let area = frame.area();
+    let logo = match app.screen {
+        Screen::Setup => logo::fitting(area.width, area.height.saturating_sub(FORM + 1)),
+        Screen::Run(_) => None,
+    };
     let [header, body, footer] = Layout::vertical([
-        Constraint::Length(2),
+        Constraint::Length(logo.map_or(2, |logo| logo.height)),
         Constraint::Min(0),
         Constraint::Length(1),
     ])
-    .areas(frame.area());
-    let title = Line::from(vec![" ✦ ".fg(RED), "NEMESIS".bold()]);
-    let version = concat!("v", env!("CARGO_PKG_VERSION"), " ");
-    frame.render_widget(title, header);
-    frame.render_widget(Line::from(version.dim()).right_aligned(), header);
+    .areas(area);
+    if let Some(logo) = logo {
+        frame.render_widget(Paragraph::new(logo.lines(app.opened.elapsed())), header);
+    } else {
+        let version = concat!("v", env!("CARGO_PKG_VERSION"), " ");
+        frame.render_widget(Line::from(vec![" ✦ ".fg(RED), "NEMESIS".bold()]), header);
+        frame.render_widget(Line::from(version.dim()).right_aligned(), header);
+    }
     let hints = match &mut app.screen {
         Screen::Run(view) => run(frame, body, view, app.error.as_deref()),
-        _ => {
+        Screen::Setup => {
             setup(frame, body, &app.form, app.error.as_deref());
             "↑↓ move   ←→ change   Enter next   Esc quit"
         }
     };
     frame.render_widget(Line::from(format!(" {hints}")).dim(), footer);
-}
-
-fn splash(frame: &mut Frame, since: Instant) {
-    let area = frame.area();
-    // Two lines for the tagline and the space above it.
-    let mut lines = match logo::fitting(area.width, area.height.saturating_sub(2)) {
-        // Padding every line to the same width keeps the art aligned when centered.
-        Some(logo) => {
-            let mut lines = logo.lines(since.elapsed());
-            for line in &mut lines {
-                let missing = usize::from(logo.width) - line.width();
-                line.push_span(" ".repeat(missing));
-            }
-            lines
-        }
-        None => vec![Line::from(vec!["✦ ".fg(RED), "N E M E S I S".bold()])],
-    };
-    lines.extend([Line::default(), Line::from(TAGLINE.dim())]);
-    let [middle] = Layout::vertical([Constraint::Length(lines.len() as u16)])
-        .flex(ratatui::layout::Flex::Center)
-        .areas(area);
-    frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), middle);
 }
 
 fn label(field: Field) -> &'static str {
@@ -251,7 +233,7 @@ mod tests {
     use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     fn screen(app: &mut App, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -260,16 +242,27 @@ mod tests {
     }
 
     fn app() -> App {
-        App::new("nemesis".into(), "roe.yaml".into(), false)
+        App::new("nemesis".into(), "roe.yaml".into())
     }
 
     #[test]
-    fn splash_shows_the_logo_or_the_name_when_there_is_no_room() {
+    fn the_logo_leaves_room_for_the_whole_form() {
         let mut app = app();
-        app.screen = Screen::Splash(Instant::now().checked_sub(Duration::from_secs(2)).unwrap());
-        assert!(screen(&mut app, 80, 24).contains('⣿'));
-        let small = screen(&mut app, 40, 10);
-        assert!(small.contains("N E M E S I S") && !small.contains('⣿'));
+        app.opened = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
+        for (width, height, name, emblem) in [
+            (110, 30, true, true),
+            (80, 24, true, false),
+            (60, 24, false, false),
+            (110, 18, false, false),
+        ] {
+            let shown = screen(&mut app, width, height);
+            assert_eq!(shown.contains('█'), name, "{shown}");
+            assert_eq!(shown.contains('⣿'), emblem, "{shown}");
+            assert!(
+                shown.contains("Start") && shown.contains("What the engagement"),
+                "{shown}"
+            );
+        }
     }
 
     #[test]
@@ -292,9 +285,6 @@ mod tests {
     fn survives_any_terminal_size() {
         let mut app = app();
         for (width, height) in [(1, 1), (10, 3), (15, 5), (300, 100)] {
-            app.screen = Screen::Setup;
-            screen(&mut app, width, height);
-            app.screen = Screen::Splash(Instant::now());
             screen(&mut app, width, height);
         }
     }

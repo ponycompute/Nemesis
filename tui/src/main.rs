@@ -29,15 +29,11 @@ struct Args {
     /// The `nemesis` command to run.
     #[arg(long, env = "NEMESIS_BIN", default_value = "nemesis")]
     nemesis: String,
-
-    /// Skip the logo at startup.
-    #[arg(long)]
-    no_splash: bool,
 }
 
 fn main() -> io::Result<()> {
     let args = Args::parse();
-    let mut app = App::new(args.nemesis, args.roe, !args.no_splash);
+    let mut app = App::new(args.nemesis, args.roe);
     ratatui::run(|terminal| {
         // Without this, a pasted line break would count as pressing Enter.
         execute!(stdout(), EnableBracketedPaste)?;

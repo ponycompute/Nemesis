@@ -7,7 +7,6 @@ use tui_input::backend::crossterm::EventHandler;
 use tui_input::{Input, InputRequest};
 
 use crate::engine::{Run, RunConfig};
-use crate::logo::SPLASH;
 
 /// A setting with a fixed set of values, each with a one-line explanation.
 pub struct Choice {
@@ -216,13 +215,14 @@ impl RunView {
 }
 
 pub enum Screen {
-    Splash(Instant),
     Setup,
     Run(Box<RunView>),
 }
 
 pub struct App {
     nemesis: String,
+    /// When the UI came up, which the logo's animation runs from.
+    pub opened: Instant,
     pub screen: Screen,
     pub form: Form,
     /// A problem to show the operator until the next key.
@@ -231,14 +231,11 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(nemesis: String, roe: String, splash: bool) -> Self {
+    pub fn new(nemesis: String, roe: String) -> Self {
         Self {
             nemesis,
-            screen: if splash {
-                Screen::Splash(Instant::now())
-            } else {
-                Screen::Setup
-            },
+            opened: Instant::now(),
+            screen: Screen::Setup,
             form: Form::new(roe),
             error: None,
             quit: false,
@@ -246,17 +243,13 @@ impl App {
     }
 
     pub fn tick(&mut self) {
-        match &mut self.screen {
-            Screen::Splash(since) if since.elapsed() >= SPLASH => self.screen = Screen::Setup,
-            Screen::Run(view) => {
-                if let Err(e) = view.run.poll() {
-                    self.error = Some(format!("Lost track of the run: {e}"));
-                }
-                if view.run.exit.is_some() && view.took.is_none() {
-                    view.took = Some(view.started.elapsed());
-                }
+        if let Screen::Run(view) = &mut self.screen {
+            if let Err(e) = view.run.poll() {
+                self.error = Some(format!("Lost track of the run: {e}"));
             }
-            _ => {}
+            if view.run.exit.is_some() && view.took.is_none() {
+                view.took = Some(view.started.elapsed());
+            }
         }
     }
 
@@ -293,7 +286,6 @@ impl App {
                 }
             }
             _ if ctrl_c => self.quit = true,
-            Screen::Splash(_) => self.screen = Screen::Setup,
             Screen::Setup => self.on_setup_key(key),
             Screen::Run(view) => match key.code {
                 KeyCode::Enter | KeyCode::Esc => self.screen = Screen::Setup,
@@ -409,16 +401,7 @@ pub mod tests {
     }
 
     fn setup(nemesis: &str) -> App {
-        App::new(nemesis.into(), "roe.yaml".into(), false)
-    }
-
-    #[test]
-    fn any_key_skips_the_splash() {
-        let mut app = App::new("nemesis".into(), "roe.yaml".into(), true);
-        assert!(matches!(app.screen, Screen::Splash(_)));
-        press(&mut app, KeyCode::Char('x'));
-        assert!(matches!(app.screen, Screen::Setup));
-        assert_eq!(app.form.objective.value(), "");
+        App::new(nemesis.into(), "roe.yaml".into())
     }
 
     #[test]
