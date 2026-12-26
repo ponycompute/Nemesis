@@ -25,6 +25,7 @@ scope at every layer.
 | `nemesis.tools.catalog` | Loads the toolset from YAML (bundled default or operator-supplied). |
 | `nemesis.agents.*` | Orchestrator + specialists (recon, exploit, post-exploit, reporter). |
 | `nemesis.graph` | `Engine` (dependency-light driver) and `build_graph` (LangGraph). |
+| `nemesis.export` | Saves the engagement record (JSON) and renders it as HTML or a CSV timeline. |
 | `nemesis.cli` | Operator entry point with the scope-confirmation gate. |
 
 ## The RoE gate (safety core)
@@ -204,8 +205,19 @@ Every `CommandRecord` now carries the `tool` and its `intensity`, so the audit
 log answers *which tool was used, when, and how intrusive it was*. The reporter
 emits an **attack timeline** (actions ordered by timestamp) in addition to the
 audit log. Both show how each executed command ended and how much evidence it
-produced. This is the replayable record that reproducible audit reports and
-timeline replay build on.
+produced.
+
+`nemesis run` also saves an `EngagementRecord` (`nemesis.export`) as JSON: the RoE,
+the findings, and every command with its start and end time. `nemesis export`
+renders HTML and CSV from that file alone, so the same record always gives the
+same report and no test is repeated. Loading a record re-checks that every rated
+finding carries matching evidence. The file is not signed, so this does not prove
+that nobody edited it.
+
+Exports hold text that a target controls. HTML is escaped and has no scripts, its
+content policy blocks all loading, and model text is labelled and shown without
+links or images. CSV cells that a spreadsheet would read as a formula get a
+leading `'`.
 
 ## Execution model
 
@@ -264,9 +276,8 @@ gate, the intensity gate, the sandbox, and the step cap identically.
   bounded by the RoE gate and the caps. _(shipped — `--planner model`.)_
 - **YAML tool catalog** with per-tool intensity mapped to `max_intrusiveness`.
   _(shipped — `tools/catalog.yaml`, `--catalog`, `nemesis tools`.)_
-- **Reproducible audit report & attack-timeline replay** — the per-tool,
-  per-timestamp audit records are now in place as the foundation; a dedicated
-  replay/report exporter is the next step.
+- **Reproducible audit report & attack timeline** exported from a saved record.
+  _(shipped — `nemesis export`.)_
 - **MCP server** so other agents/IDEs can drive Nemesis within the same RoE.
   _(shipped — `nemesis mcp serve`, see **MCP interface** above.)_
 - **Attack-chain graph** (Neo4j) to persist and visualize how findings connect.

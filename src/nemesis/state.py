@@ -96,6 +96,7 @@ class CommandRecord(BaseModel):
     evidence: list[Evidence] = Field(default_factory=list)  # drawn from the full output
     hosts: list[str] = Field(default_factory=list)  # live hosts seen, also from the full output
     services: list[WebService] = Field(default_factory=list)  # web endpoints found in the output
+    started_at: str | None = None  # when the tool was launched; None if it never was
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     @property
@@ -138,4 +139,5 @@ class EngagementState(TypedDict, total=False):
 
     # Set by the orchestrator to route to the next agent.
     next_agent: str
+    summary: str  # the model's executive summary, also quoted in the report
     report: str

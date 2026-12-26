@@ -13,6 +13,7 @@ system prompt via :meth:`system_prompt`.
 from __future__ import annotations
 
 from collections import Counter
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from ..config import Settings
@@ -99,6 +100,7 @@ class Agent:
                 command=command, allowed=False, executed=False,
                 tool=tool_name, intensity=intensity, reason=reason,
             )
+        started_at = datetime.now(timezone.utc).isoformat()
         try:
             result = self.sandbox.run(command)
         except ScopeError as exc:
@@ -112,6 +114,7 @@ class Agent:
             agent=self.role, target=",".join(Sandbox.extract_targets(command)),
             command=command, allowed=True, executed=executed,
             tool=tool_name, intensity=intensity,
+            started_at=started_at if executed else None,
             exit_code=result.exit_code if executed else None,
             unreachable=executed and reached_nothing(command, result.output),
             output=result.output[:4000],
