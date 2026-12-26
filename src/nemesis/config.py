@@ -18,25 +18,26 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Profile(str, Enum):
     """Model cost/quality profiles."""
 
-    ECO = "eco"    # per-role tiers: cheap where possible, strong where it matters
+    ECO = "eco"    # cheapest tier for recon, strongest for every other agent
     MAX = "max"    # every agent on the strongest tier
     TEST = "test"  # every agent on the cheapest tier (for CI / dry runs)
 
 
 # Role -> model for each profile. Model strings are LiteLLM identifiers, so any
 # provider LiteLLM supports (Anthropic, OpenAI, Gemini, Ollama, ...) works here.
+# Newer models may decline vulnerability-validation prompts (their safety filter), which
+# leaves those decisions to the deterministic fallback. Check with a live run before changing it.
 _STRONG = "claude-opus-4-8"
-_MID = "claude-sonnet-5-5"
 _CHEAP = "claude-haiku-4-5"
 
 MODEL_PROFILES: dict[Profile, dict[str, str]] = {
     Profile.ECO: {
         "orchestrator": _STRONG,
         "recon": _CHEAP,
-        "exploit": _MID,
-        "post_exploit": _MID,
-        "reporter": _MID,
-        "default": _MID,
+        "exploit": _STRONG,
+        "post_exploit": _STRONG,
+        "reporter": _STRONG,
+        "default": _STRONG,
     },
     Profile.MAX: {role: _STRONG for role in
                   ("orchestrator", "recon", "exploit", "post_exploit", "reporter", "default")},

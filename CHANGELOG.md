@@ -25,6 +25,9 @@ released yet.
 - Findings are rated from what tools report, not from what the RoE permits (#8).
 - nikto results count as evidence: proven file upload and deletion are rated `low`,
   and other reported vulnerabilities are listed as suspected.
+- The default `eco` profile uses Claude Opus 4.8 instead of Claude Sonnet 5.5 for the
+  exploit, post-exploit and reporter agents, because Sonnet 5.5's safety filter declined
+  their requests in a live run. A run costs more than before.
 
 ### Fixed
 
