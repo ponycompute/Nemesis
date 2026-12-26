@@ -8,7 +8,7 @@ from nemesis import banner
 from nemesis.cli import app
 
 
-@pytest.mark.parametrize("width", [200, 119, 118, 80, 78, 77, 50, 34])
+@pytest.mark.parametrize("width", [200, 120, 119, 80, 79, 78, 50, 34])
 def test_logo_fits_the_terminal(width):
     lines = banner.render(width).plain.splitlines()
     assert max(len(line) for line in lines) <= width
@@ -25,7 +25,7 @@ def test_wordmark_rows_have_one_width():
 
 
 def test_wide_terminals_get_the_mark_and_the_wordmark():
-    first_rows = banner.render(119).plain.splitlines()
+    first_rows = banner.render(120).plain.splitlines()
     assert any("█" in row and any("\u2800" < ch <= "\u28ff" for ch in row) for row in first_rows)
 
 
