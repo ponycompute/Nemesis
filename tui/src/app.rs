@@ -1,12 +1,13 @@
 //! Application state and key handling.
 
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tui_input::backend::crossterm::EventHandler;
 use tui_input::{Input, InputRequest};
 
-use crate::engine::{Run, RunConfig};
+use crate::engine::{self, Run, RunConfig};
 
 /// A setting with a fixed set of values, each with a one-line explanation.
 pub struct Choice {
@@ -215,14 +216,23 @@ impl RunView {
 }
 
 pub enum Screen {
+    Home,
     Setup,
     Run(Box<RunView>),
+}
+
+/// What is known about the `nemesis` command.
+pub enum Cli {
+    Checking(JoinHandle<Option<String>>),
+    Found(String),
+    Missing,
 }
 
 pub struct App {
     nemesis: String,
     /// When the UI came up, which the logo's animation runs from.
     pub opened: Instant,
+    pub cli: Cli,
     pub screen: Screen,
     pub form: Form,
     /// A problem to show the operator until the next key.
@@ -232,10 +242,12 @@ pub struct App {
 
 impl App {
     pub fn new(nemesis: String, roe: String) -> Self {
+        let program = nemesis.clone();
         Self {
+            cli: Cli::Checking(thread::spawn(move || engine::version(&program))),
             nemesis,
             opened: Instant::now(),
-            screen: Screen::Setup,
+            screen: Screen::Home,
             form: Form::new(roe),
             error: None,
             quit: false,
@@ -243,6 +255,12 @@ impl App {
     }
 
     pub fn tick(&mut self) {
+        if matches!(&self.cli, Cli::Checking(check) if check.is_finished())
+            && let Cli::Checking(check) = std::mem::replace(&mut self.cli, Cli::Missing)
+            && let Ok(Some(version)) = check.join()
+        {
+            self.cli = Cli::Found(version);
+        }
         if let Screen::Run(view) = &mut self.screen {
             if let Err(e) = view.run.poll() {
                 self.error = Some(format!("Lost track of the run: {e}"));
@@ -286,6 +304,11 @@ impl App {
                 }
             }
             _ if ctrl_c => self.quit = true,
+            Screen::Home => match key.code {
+                KeyCode::Enter => self.screen = Screen::Setup,
+                KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
+                _ => {}
+            },
             Screen::Setup => self.on_setup_key(key),
             Screen::Run(view) => match key.code {
                 KeyCode::Enter | KeyCode::Esc => self.screen = Screen::Setup,
@@ -298,7 +321,7 @@ impl App {
     fn on_setup_key(&mut self, key: KeyEvent) {
         let form = &mut self.form;
         match key.code {
-            KeyCode::Esc => self.quit = true,
+            KeyCode::Esc => self.screen = Screen::Home,
             KeyCode::Down | KeyCode::Tab => form.focus = form.focus.step(true),
             KeyCode::Up | KeyCode::BackTab => form.focus = form.focus.step(false),
             KeyCode::Enter if form.focus == Field::Start => self.start(),
@@ -401,7 +424,22 @@ pub mod tests {
     }
 
     fn setup(nemesis: &str) -> App {
-        App::new(nemesis.into(), "roe.yaml".into())
+        let mut app = App::new(nemesis.into(), "roe.yaml".into());
+        press(&mut app, KeyCode::Enter);
+        app
+    }
+
+    #[test]
+    fn opens_on_the_logo_and_enter_leads_to_the_form() {
+        let mut app = App::new("nemesis".into(), "roe.yaml".into());
+        press(&mut app, KeyCode::Char('x'));
+        assert!(matches!(app.screen, Screen::Home));
+        press(&mut app, KeyCode::Enter);
+        assert!(matches!(app.screen, Screen::Setup));
+        press(&mut app, KeyCode::Esc);
+        assert!(matches!(app.screen, Screen::Home));
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.quit);
     }
 
     #[test]

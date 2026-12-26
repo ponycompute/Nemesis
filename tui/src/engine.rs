@@ -39,6 +39,18 @@ impl RunConfig {
     }
 }
 
+/// The version of the CLI, or `None` if it cannot be run.
+pub fn version(program: &str) -> Option<String> {
+    let output = Command::new(program)
+        .arg("version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = printable(&output.stdout);
+    let version = text.trim().strip_prefix("nemesis ")?;
+    output.status.success().then(|| version.to_owned())
+}
+
 enum Output {
     Stdout(Vec<u8>),
     Stderr(Vec<u8>),
@@ -354,6 +366,9 @@ pub mod tests {
                 report: report.to_str().unwrap().into(),
                 ..config()
             };
+
+            assert!(version(&program).is_some());
+            assert!(version("/no/such/nemesis").is_none());
 
             let mut run = Run::start(&program, &config).unwrap();
             wait(&mut run, |r| r.awaiting_confirmation || r.exit.is_some());

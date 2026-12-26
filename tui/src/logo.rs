@@ -1,4 +1,4 @@
-//! The logo on the setup screen, made by `assets/make_logo.py`.
+//! The logo on the home screen, made by `assets/make_logo.py`.
 
 use std::time::Duration;
 
@@ -16,16 +16,21 @@ pub struct Logo {
     source: &'static str,
 }
 
-/// Largest first: the emblem with the name, then the name alone.
-const LOGOS: [Logo; 2] = [
+/// Largest first. The last one is the name without the emblem.
+const LOGOS: [Logo; 3] = [
     Logo {
-        width: 103,
-        height: 14,
-        source: include_str!("../assets/logo-full.txt"),
+        width: 156,
+        height: 30,
+        source: include_str!("../assets/logo-large.txt"),
     },
     Logo {
-        width: 72,
-        height: 8,
+        width: 116,
+        height: 23,
+        source: include_str!("../assets/logo-medium.txt"),
+    },
+    Logo {
+        width: 76,
+        height: 17,
         source: include_str!("../assets/logo-name.txt"),
     },
 ];
@@ -54,10 +59,10 @@ impl Logo {
                     .zip(colors.chars())
                     .take(visible)
                     .map(|(dot, color)| {
-                        let style = if color == 'r' {
-                            Style::new().fg(RED)
-                        } else {
-                            Style::new()
+                        let style = match color {
+                            'r' => Style::new().fg(RED),
+                            'm' => Style::new().bg(RED),
+                            _ => Style::new(),
                         };
                         Span::styled(dot.to_string(), style)
                     });
@@ -86,8 +91,9 @@ mod tests {
 
     #[test]
     fn picks_the_largest_logo_that_fits() {
-        assert_eq!(fitting(120, 40).unwrap().width, 103);
-        assert_eq!(fitting(80, 24).unwrap().width, 72);
+        assert_eq!(fitting(200, 50).unwrap().width, 156);
+        assert_eq!(fitting(120, 40).unwrap().width, 116);
+        assert_eq!(fitting(80, 19).unwrap().width, 76);
         assert!(fitting(60, 24).is_none());
         assert!(fitting(120, 5).is_none());
     }
@@ -98,6 +104,6 @@ mod tests {
         let width = |t| logo.lines(t).iter().map(Line::width).max().unwrap();
         assert_eq!(width(Duration::ZERO), 0);
         assert!(width(REVEAL / 2) <= usize::from(logo.width).div_ceil(2));
-        assert!(width(REVEAL) > 90);
+        assert!(width(REVEAL) > 110);
     }
 }

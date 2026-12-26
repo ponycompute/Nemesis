@@ -1,48 +1,112 @@
 //! Draws the screens.
 
+use std::time::Duration;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
-use crate::app::{App, DRY_RUN, Field, Form, RunView, Screen};
+use crate::app::{App, Cli, DRY_RUN, Field, Form, RunView, Screen};
 use crate::logo;
 
 /// The logo's red, from the 256-color palette because not every terminal has true color.
 pub const RED: Color = Color::Indexed(160);
 /// Width of the label column on the setup screen.
 const LABELS: u16 = 14;
-/// Rows the setup form needs: its settings, a border, and a blank line above two of help.
-const FORM: u16 = Field::ALL.len() as u16 + 5;
+
+/// The keys that work right now: the key and what it does.
+type Hints = &'static [(&'static str, &'static str)];
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let area = frame.area();
-    let logo = match app.screen {
-        Screen::Setup => logo::fitting(area.width, area.height.saturating_sub(FORM + 1)),
-        Screen::Run(_) => None,
-    };
-    let [header, body, footer] = Layout::vertical([
-        Constraint::Length(logo.map_or(2, |logo| logo.height)),
+    let [top, body, bottom] = Layout::vertical([
+        Constraint::Length(3),
         Constraint::Min(0),
-        Constraint::Length(1),
+        Constraint::Length(2),
     ])
-    .areas(area);
-    if let Some(logo) = logo {
-        frame.render_widget(Paragraph::new(logo.lines(app.opened.elapsed())), header);
-    } else {
-        let version = concat!("v", env!("CARGO_PKG_VERSION"), " ");
-        frame.render_widget(Line::from(vec![" ✦ ".fg(RED), "NEMESIS".bold()]), header);
-        frame.render_widget(Line::from(version.dim()).right_aligned(), header);
-    }
-    let hints = match &mut app.screen {
-        Screen::Run(view) => run(frame, body, view, app.error.as_deref()),
+    .areas(frame.area());
+    header(frame, top, app);
+    let hints: Hints = match &mut app.screen {
+        Screen::Home => {
+            home(frame, body, app.opened.elapsed());
+            &[("↵", "New engagement"), ("q", "Quit")]
+        }
         Screen::Setup => {
             setup(frame, body, &app.form, app.error.as_deref());
-            "↑↓ move   ←→ change   Enter next   Esc quit"
+            &[
+                ("↑↓", "Navigate"),
+                ("←→", "Change"),
+                ("↵", "Next"),
+                ("esc", "Back"),
+            ]
         }
+        Screen::Run(view) => run(frame, body, view, app.error.as_deref()),
     };
-    frame.render_widget(Line::from(format!(" {hints}")).dim(), footer);
+    footer(frame, bottom, hints);
+}
+
+fn header(frame: &mut Frame, area: Rect, app: &App) {
+    let block = Block::new()
+        .borders(Borders::TOP | Borders::BOTTOM)
+        .border_style(Style::new().dim());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let engine = match &app.cli {
+        Cli::Checking(_) => "Engine …".dim(),
+        Cli::Found(version) => format!("Engine v{version}").dim(),
+        Cli::Missing => "Engine not found".fg(RED),
+    };
+    let title = Line::from(vec![" ▶ ".fg(RED), "Nemesis".bold(), "  │  ".dim(), engine]);
+    frame.render_widget(title, inner);
+    if let Screen::Run(view) = &app.screen {
+        let seconds = view.elapsed().as_secs();
+        let mode = if view.dry_run {
+            DRY_RUN.into()
+        } else {
+            "live".fg(RED).bold()
+        };
+        let time = format!("  {}:{:02} ", seconds / 60, seconds % 60);
+        let dot = if view.run.exit.is_none() {
+            "● ".fg(RED)
+        } else {
+            "● ".dim()
+        };
+        frame.render_widget(
+            Line::from(vec![dot, mode, time.into()]).right_aligned(),
+            inner,
+        );
+    }
+}
+
+fn footer(frame: &mut Frame, area: Rect, hints: Hints) {
+    let block = Block::new()
+        .borders(Borders::TOP)
+        .border_style(Style::new().dim());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let keys = hints
+        .iter()
+        .flat_map(|(key, does)| [format!(" [{key}]").fg(RED), format!(" {does}  ").into()]);
+    let keys = Line::from(keys.collect::<Vec<_>>());
+    let version = Line::from(concat!("│  Nemesis TUI v", env!("CARGO_PKG_VERSION"), " ").dim());
+    if keys.width() + version.width() < usize::from(inner.width) {
+        frame.render_widget(version.right_aligned(), inner);
+    }
+    frame.render_widget(keys, inner);
+}
+
+fn home(frame: &mut Frame, area: Rect, since: Duration) {
+    let (lines, width) = match logo::fitting(area.width, area.height) {
+        Some(logo) => (logo.lines(since), logo.width),
+        None => (
+            vec![Line::from(vec!["✦ ".fg(RED), "N E M E S I S".bold()])],
+            15,
+        ),
+    };
+    let height = lines.len() as u16;
+    let middle = area.centered(Constraint::Length(width), Constraint::Length(height));
+    frame.render_widget(Paragraph::new(lines), middle);
 }
 
 fn label(field: Field) -> &'static str {
@@ -145,7 +209,7 @@ fn setting(frame: &mut Frame, row: Rect, form: &Form, field: Field) {
 }
 
 /// Draws the run and returns the key hints that go with its state.
-fn run(frame: &mut Frame, area: Rect, view: &mut RunView, error: Option<&str>) -> &'static str {
+fn run(frame: &mut Frame, area: Rect, view: &mut RunView, error: Option<&str>) -> Hints {
     let (status, hints) = status(view);
     let status = error.map_or(status, |e| Line::from(e.to_owned().fg(RED)));
     let status = Paragraph::new(status).wrap(Wrap { trim: true });
@@ -163,19 +227,9 @@ fn run(frame: &mut Frame, area: Rect, view: &mut RunView, error: Option<&str>) -
         },
     );
 
-    let seconds = view.elapsed().as_secs();
-    let mode = if view.dry_run {
-        DRY_RUN.into()
-    } else {
-        "live".fg(RED).bold()
-    };
     let block = Block::bordered()
-        .border_style(Style::new().dim())
-        .title(Line::from(vec![
-            " Log · ".into(),
-            mode,
-            format!(" · {}:{:02} ", seconds / 60, seconds % 60).into(),
-        ]));
+        .title(" Log ")
+        .border_style(Style::new().dim());
     let inner = block.inner(log);
     let lines: Vec<Line> = view
         .run
@@ -193,8 +247,8 @@ fn run(frame: &mut Frame, area: Rect, view: &mut RunView, error: Option<&str>) -
     hints
 }
 
-fn status(view: &RunView) -> (Line<'static>, &'static str) {
-    const DONE: &str = "Enter new engagement   ↑↓ scroll   q quit";
+fn status(view: &RunView) -> (Line<'static>, Hints) {
+    const DONE: Hints = &[("↵", "New engagement"), ("↑↓", "Scroll"), ("q", "Quit")];
     let strong = Modifier::BOLD;
     if let Some(exit) = view.run.exit {
         let line = if exit.success() {
@@ -215,16 +269,22 @@ fn status(view: &RunView) -> (Line<'static>, &'static str) {
     } else if view.stopping {
         (
             Line::from("Stopping…"),
-            "Ctrl-C force stop, without closing the sandbox's network access",
+            &[(
+                "ctrl-c",
+                "Force stop, leaving the sandbox's network access open",
+            )],
         )
     } else if view.run.awaiting_confirmation {
         let question = "Are you authorized to test the scope below, and do you accept these rules?";
         (
             Line::from(question).fg(RED).add_modifier(strong),
-            "y yes, start   n no, cancel   ↑↓ scroll",
+            &[("y", "Yes, start"), ("n", "No, cancel"), ("↑↓", "Scroll")],
         )
     } else {
-        (Line::from("Running…"), "↑↓ scroll   Ctrl-C stop")
+        (
+            Line::from("Running…"),
+            &[("↑↓", "Scroll"), ("ctrl-c", "Stop")],
+        )
     }
 }
 
@@ -233,7 +293,7 @@ mod tests {
     use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     fn screen(app: &mut App, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -246,28 +306,24 @@ mod tests {
     }
 
     #[test]
-    fn the_logo_leaves_room_for_the_whole_form() {
+    fn home_shows_the_largest_logo_or_the_name_when_there_is_no_room() {
         let mut app = app();
         app.opened = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
-        for (width, height, name, emblem) in [
-            (110, 30, true, true),
-            (80, 24, true, false),
-            (60, 24, false, false),
-            (110, 18, false, false),
-        ] {
-            let shown = screen(&mut app, width, height);
-            assert_eq!(shown.contains('█'), name, "{shown}");
-            assert_eq!(shown.contains('⣿'), emblem, "{shown}");
-            assert!(
-                shown.contains("Start") && shown.contains("What the engagement"),
-                "{shown}"
-            );
+        for (width, height) in [(160, 40), (120, 30), (80, 24)] {
+            assert!(screen(&mut app, width, height).contains('█'));
         }
+        let small = screen(&mut app, 40, 10);
+        assert!(
+            small.contains("N E M E S I S") && !small.contains('█'),
+            "{small}"
+        );
     }
 
     #[test]
     fn setup_shows_every_setting() {
-        let shown = screen(&mut app(), 80, 24);
+        let mut app = app();
+        app.screen = Screen::Setup;
+        let shown = screen(&mut app, 80, 24);
         for text in [
             "Objective",
             "roe.yaml",
@@ -285,6 +341,9 @@ mod tests {
     fn survives_any_terminal_size() {
         let mut app = app();
         for (width, height) in [(1, 1), (10, 3), (15, 5), (300, 100)] {
+            app.screen = Screen::Home;
+            screen(&mut app, width, height);
+            app.screen = Screen::Setup;
             screen(&mut app, width, height);
         }
     }
