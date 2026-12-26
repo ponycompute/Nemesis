@@ -70,6 +70,8 @@ pub struct Transcript {
     pub scope: Option<Scope>,
     /// The agent whose model call the run is waiting on, and since when.
     pub thinking: Option<(String, Instant)>,
+    /// When the last question came.
+    pub asked: Option<Instant>,
     pub done: bool,
 }
 
@@ -83,6 +85,7 @@ impl Transcript {
                 self.entries.push(Entry::Scope(Box::new(scope)));
             }
             Event::Confirm { kind, text } => {
+                self.asked = Some(now);
                 self.entries.push(Entry::Question {
                     kind,
                     text,
@@ -214,6 +217,12 @@ impl Transcript {
             } => Some(kind.as_str()),
             _ => None,
         })
+    }
+
+    /// The question is too new for a key press to be an answer to it.
+    pub fn just_asked(&self) -> bool {
+        self.asked
+            .is_some_and(|asked| asked.elapsed() < Duration::from_secs(1))
     }
 
     pub fn answer(&mut self, yes: bool) {

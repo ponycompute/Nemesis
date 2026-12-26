@@ -72,6 +72,27 @@ def test_timeline_is_ordered_by_start_and_has_timesketch_columns():
     assert "1 m 30 s" in render_html(record)
 
 
+def test_every_timeline_uses_the_same_times(monkeypatch):
+    """Regression: the Markdown report used the end of a command, and the CSV its start."""
+    monkeypatch.setattr("nemesis.llm.LLM.complete", lambda *a: "Model summary")
+    long, short = (
+        command(command=f"nmap {name}", target=name, started_at=f"2026-01-01T00:00:0{start}+00:00",
+                created_at=f"2026-01-01T00:00:{end}+00:00")
+        for name, start, end in (("long.test", 0, 30), ("short.test", 1, 10))
+    )
+    blocked = command(target="no.test", allowed=False, executed=False, exit_code=None,
+                      created_at="2026-01-01T00:00:05+00:00")
+    state = {"objective": "o", "commands": [short, long, blocked]}
+    reporter = Engine(ROE, load_settings(dry_run=True)).agents["reporter"]
+    section = reporter.act(state)["report"].split("## Attack timeline")[1].split("\n## ")[0]
+    lines = [line for line in section.splitlines() if line.startswith("- ")]
+    exported = rows(make_record(commands=state["commands"]))
+    assert [r["target"] for r in exported] == ["long.test", "short.test", "no.test"]
+    for line, row in zip(lines, exported, strict=True):
+        assert line.startswith(f"- {row['datetime']} · ") and row["target"] in line
+        assert (f"finished {row['finished_at']}" in line) == bool(row["finished_at"])
+
+
 @pytest.mark.parametrize("text", ["=HYPERLINK(1)", "+1", "-1", "@SUM(1)", "\t=1"])
 def test_csv_cells_are_not_formulas(text):
     assert rows(make_record(commands=[command(target=text)]))[0]["target"] == f"'{text}"

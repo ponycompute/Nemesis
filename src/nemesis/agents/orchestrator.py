@@ -48,6 +48,14 @@ class Orchestrator(Agent):
             "always within the approved scope and Rules of Engagement."
         )
 
+    def _owed(self, state: EngagementState) -> str:
+        """A phase still to come that has a check the operator approved, if any."""
+        context = state.get("context", {})
+        wanted = {d.phase for d in context.get("operator_decisions", {}).values() if d.approved}
+        return next(
+            (p for p, flag in self.planner.phases if p in wanted and not context.get(flag)), ""
+        )
+
     def act(self, state: EngagementState) -> dict:
         step = state.get("step", 0)
 
@@ -57,6 +65,8 @@ class Orchestrator(Agent):
                     "messages": [{"role": self.role, "content": "Step cap reached; finalizing."}]}
 
         nxt = self.planner.choose_next(state)
+        if nxt == "reporter" and (owed := self._owed(state)):
+            nxt, self.planner.reason = owed, "The operator approved a check in this phase."
         phase = "report" if nxt == "reporter" else nxt
         return {
             "next_agent": nxt,

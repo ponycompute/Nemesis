@@ -364,7 +364,7 @@ A statement that is partly fair, such as "not tested" for a check that failed or
 host with one endpoint left out, is not reported. If the call fails, the report says that
 nothing was compared.
 
-Two tools are parsed today:
+Three tools are parsed today:
 
 - **nmap**: checks that report through its `vulns` library.
 - **nikto**: it gives no ratings and states most issues as fact because a page
@@ -380,6 +380,19 @@ Two tools are parsed today:
 If a server allows PUT but not DELETE, nikto's small test file stays on it. The
 finding names the file so that it can be removed.
 
+- **sslscan**: it reports what it negotiated with the server and rates nothing, so
+  Nemesis gives a fixed severity to the settings that are a weakness on any server:
+
+| sslscan output | Evidence |
+|----------------|----------|
+| Heartbleed: the server returned its memory | `confirmed`, `high`, the rating nmap gives it |
+| SSLv2 or SSLv3 enabled; a cipher accepted without encryption, without server authentication or with a key under 112 bits | `confirmed`, `medium` |
+| TLS 1.0 or 1.1 enabled; RC4 or 3DES accepted; an expired certificate; an RSA key under 2048 bits | `confirmed`, `low` |
+| Everything else, such as a self-signed certificate, renegotiation and compression | none |
+
+A certificate's names are chosen by the target and printed as they are, so no line below
+the certificate heading counts as a scan result.
+
 Issues printed as free text, and results from other tools, are not rated: the
 operator has to read them. "0 confirmed" therefore means that nothing was proven,
 not that the target is safe. To support another tool, add a parser to `PARSERS`.
@@ -388,9 +401,10 @@ not that the target is safe. To support another tool, add a parser to `PARSERS`.
 
 Every `CommandRecord` now carries the `tool` and its `intensity`, so the audit
 log answers *which tool was used, when, and how intrusive it was*. The reporter
-emits an **attack timeline** (actions ordered by timestamp) in addition to the
-audit log. Both show how each executed command ended and how much evidence it
-produced.
+emits an **attack timeline** in addition to the audit log. It is ordered by the time each
+command started, or was refused, and also gives the time it finished; the HTML and CSV
+timelines use the same times. Both show how each executed command ended and how much
+evidence it produced.
 
 `nemesis run` also saves an `EngagementRecord` (`nemesis.export`) as JSON: the RoE,
 the findings, and every command with its start and end time. `nemesis export`
@@ -462,10 +476,16 @@ stdin; everything else goes to stderr. `nemesis.session` documents each event.
 
 - **Decisions.** The run waits for a yes before it starts and, if the RoE allows
   exploitation, again before the active checks or attack mode. Only `true` counts, an answer given before
-  its question does not, and a closed stdin means no. `--yes` skips both questions.
+  its question does not, and a closed stdin means no. `--yes` answers every question with yes.
 - **Messages.** The orchestrator answers between checks, and what the operator said is
   shown to the planner and recorded. It can change which permitted check comes next. It
   cannot add a target, a command or a tool, because planners only pick from a list.
+- **Requested checks.** If a message asks for checks, the model only names them from the
+  list of permitted ones that have not run. The program then asks the operator about
+  exactly those and waits. After a yes they run next, or when their phase comes, which
+  still asks its own question if it is an active one. After a no they do not run, and the
+  report says so. The model is told not to ask for a go-ahead itself; if its reply holds a
+  question anyway, a line below says that the run does not wait for an answer.
 - **Finishing early.** The operator can ask for the report at once. It lists what was
   left out. Closing stdin does the same, so a run does not go on unwatched.
 

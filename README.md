@@ -230,7 +230,8 @@ nemesis-tui                          # with the virtual environment active
 - **Decisions** are yours. You confirm the scope before each run, and again before active
   vulnerability checks. The scope, exclusions and evidence stay on screen throughout.
 - **Messages** go to the orchestrator. It answers, and with the `model` planner they guide
-  which of the permitted checks comes next. After the report, ask about the results.
+  which of the permitted checks comes next. If you ask for a check, it runs only after you
+  confirm it with `y`. After the report, ask about the results.
 - **`/finish`** ends a run early and still writes the report. Ctrl-C stops it without one.
 - **Ctrl-O** shows each command and its output. `/help` lists the commands.
 

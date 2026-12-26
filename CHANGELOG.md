@@ -48,12 +48,20 @@ released yet.
 - Findings are rated from what tools report, not from what the RoE permits (#8).
 - nikto results count as evidence: proven file upload and deletion are rated `low`,
   and other reported vulnerabilities are listed as suspected.
+- sslscan results count as evidence: Heartbleed is rated `high`, SSLv2, SSLv3 and ciphers
+  that do not protect the connection `medium`, and TLS 1.0 or 1.1, RC4, 3DES, short RSA keys
+  and expired certificates `low`. They used to be reported as not confirmed.
 - The default `eco` profile uses Claude Opus 4.8 instead of Claude Sonnet 5.5 for the
   exploit, post-exploit and reporter agents, because Sonnet 5.5's safety filter declined
   their requests in a live run. A run costs more than before.
 
 ### Fixed
 
+- A check that the operator asks for during a run waits for a yes. Before, the orchestrator
+  asked whether to go ahead, but the planner ran the check without an answer. The terminal
+  UI ignores a `y` in the first second of a question, as it may belong to a message.
+- The timeline in the Markdown report uses the time each command started, like the HTML and
+  CSV timelines. It used the time the command finished.
 - Verification re-runs the candidate's own recorded command instead of a model-written
   reproduction, and derives the negative control by substituting only the attack input,
   so a flag captured by a stateful multi-step attack is reproduced instead of lost to a
