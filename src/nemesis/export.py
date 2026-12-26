@@ -36,7 +36,8 @@ from pydantic import BaseModel, Field, ValidationError
 from .attack_chain import HostNode, Issue, ServiceNode, build_attack_chain
 from .config import Settings
 from .roe import RulesOfEngagement
-from .state import CommandRecord, EngagementState, Finding, Severity
+from .state import CommandRecord, EngagementState, Finding, Severity, SummaryCheck
+from .summary_check import describe
 
 
 class ExportError(Exception):
@@ -53,6 +54,7 @@ class EngagementRecord(BaseModel):
     planner: str
     roe: RulesOfEngagement
     summary: str = ""  # written by a model, so not evidence
+    summary_check: SummaryCheck | None = None  # None if no model wrote it, and in older records
     findings: list[Finding]
     commands: list[CommandRecord]
 
@@ -66,6 +68,7 @@ class EngagementRecord(BaseModel):
             planner=settings.planner,
             roe=roe,
             summary=state.get("summary", ""),
+            summary_check=state.get("summary_check"),
             findings=state.get("findings", []),
             commands=state.get("commands", []),
         )
@@ -210,6 +213,22 @@ def _model_text(text: str) -> str:
         '<div class="model"><p class="label">Written by a model. Not evidence.</p>'
         f"{_MARKDOWN.render(text)}</div>"
     )
+
+
+def _summary_check(check: SummaryCheck | None) -> str:
+    if check is None:
+        return ""
+    html = f'<p class="muted">{escape(describe(check))}</p>'
+    if check.conflicts:
+        rows = "".join(
+            f"<li>“{escape(c.quote)}”<br><b>Audit log:</b> {escape(c.log)}.</li>"
+            for c in check.conflicts
+        )
+        html += (
+            '<div class="banner"><b>The audit log contradicts the summary below.</b>'
+            f"<ul>{rows}</ul></div>"
+        )
+    return html
 
 
 def _detail(text: str) -> str:
@@ -368,6 +387,7 @@ def render_html(record: EngagementRecord) -> str:
         f"{generated.strftime('%Y-%m-%d %H:%M UTC') if generated else ''}</p>{banner}<dl>"
         + "".join(f"<dt>{k}</dt><dd>{escape(v)}</dd>" for k, v in facts.items())
         + "</dl><h2>Executive summary</h2>"
+        + _summary_check(record.summary_check)
         + (_model_text(record.summary) if record.summary else "<p>None recorded.</p>")
         + "<h2>Attack chain</h2>"
         + _attack_chain(record)

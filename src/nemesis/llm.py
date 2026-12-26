@@ -10,6 +10,7 @@ concurrency and retries belong, not here.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .config import Settings
@@ -56,6 +57,14 @@ class LLM:
         if not text:
             raise NoReplyError(f"the reply was empty, finish reason: {reason}")
         return text
+
+
+def json_object(raw: str) -> dict:
+    """The JSON object in a model's response; raises ValueError if there is none."""
+    data = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    return data
 
 
 def describe_error(exc: Exception) -> str:

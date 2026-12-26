@@ -212,6 +212,23 @@ The executive summary and the analysis in each phase note are the model's own
 words. They are labelled and quoted as such, so they cannot pass for findings. If a model call fails, the report is still
 written, with the reason in place of the text.
 
+A summary can also be wrong about what was tested, so it is handled twice
+(`nemesis.summary_check`):
+
+1. Before writing, every agent is given the audit log and the checks that were offered
+   but not run, and is told that they outrank earlier analysis.
+2. Afterwards, one more model call per run lists what the summary says about which checks
+   ran. That call does not see the log. Code compares each statement with the log and
+   prints every contradiction above the summary, with what the log says. The summary's
+   own text is never changed.
+
+A model reads the summary because it can word a check in any way or language, but it never
+decides who is right. It can miss a statement, so "Contradicted by it: 0" does not prove
+the summary correct. Only which checks ran is compared, not the findings or the advice.
+A statement that is partly fair, such as "not tested" for a check that failed or for a
+host with one endpoint left out, is not reported. If the call fails, the report says that
+nothing was compared.
+
 Two tools are parsed today:
 
 - **nmap**: checks that report through its `vulns` library.

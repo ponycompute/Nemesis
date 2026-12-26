@@ -20,7 +20,7 @@ from collections import Counter
 
 from ..config import Settings
 from ..roe import RulesOfEngagement, Target
-from ..state import CommandRecord, EngagementState, Finding, Service
+from ..state import CommandRecord, EngagementState, Finding, Service, SkippedCheck
 from ..tools.registry import ToolRegistry
 from .base import Agent, quoted
 from .planner import Action, make_planner
@@ -191,7 +191,15 @@ class ToolAgent(Agent):
         records += [self.run_command(state, a.command, tool=a.tool)
                     for a in reversed(withheld.values())]
 
-        analysis = self._analyse(state, records, findings)
+        skipped = context.get("skipped", []) + [
+            SkippedCheck(tool=a.tool.name, target=a.target) for a in remaining
+        ]
+        so_far: EngagementState = {
+            **state,
+            "commands": state.get("commands", []) + records,
+            "context": {**context, "skipped": skipped},
+        }
+        analysis = self._analyse(so_far, records, findings)
         findings.append(self._summary(records, analysis))
         findings += self.fallback_findings(self.planner)
         if remaining:
@@ -210,6 +218,7 @@ class ToolAgent(Agent):
                 "primary_target": self._target(),
                 "discovered_hosts": discovered,
                 "services": services,
+                "skipped": skipped,
             },
             "messages": [{"role": self.role, "content": analysis or findings[-1].title}],
         }

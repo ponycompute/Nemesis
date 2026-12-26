@@ -19,6 +19,8 @@ released yet.
   `nemesis export` (#13).
 - Attack chain graph in the HTML report: hosts, services and the issues reported on
   them, with confirmed and suspected issues kept apart.
+- The executive summary is compared with the audit log. Reports list every statement
+  about which checks ran that the log contradicts. This adds one model call per run.
 
 ### Changed
 
@@ -31,6 +33,8 @@ released yet.
 
 ### Fixed
 
+- Agents now see which checks ran in the whole engagement, and which were left out.
+  Without it, a summary could call a check outstanding that had run in an earlier phase.
 - The model planner now sees tool output when it picks a phase. Without it, a run could
   skip validation and report nothing even though recon had seen a vulnerability.
 - Scope gate gaps for ranges, option values and extra targets (#4).
