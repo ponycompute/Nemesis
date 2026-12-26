@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     api_base: str | None = None
     api_key: SecretStr | None = None  # for api_base only; many local endpoints need none
 
+    # Send every model call to OpenAI on the operator's ChatGPT plan, after
+    # ``nemesis chatgpt login``. ``model`` is then the name of one of that account's models.
+    chatgpt: bool = False
+
     # Tool catalog (YAML). None => the catalog bundled with the package.
     catalog_path: str | None = None
 
@@ -114,6 +118,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _endpoint_is_complete(self) -> Settings:
+        if self.chatgpt:
+            if self.api_base:
+                raise ValueError("NEMESIS_CHATGPT and NEMESIS_API_BASE cannot be used together")
+            if not self.model:
+                raise ValueError(
+                    "NEMESIS_CHATGPT needs NEMESIS_MODEL; 'nemesis chatgpt models' lists yours"
+                )
+            if self.temperature is not None:
+                raise ValueError("NEMESIS_TEMPERATURE is not supported with NEMESIS_CHATGPT")
         # The profiles name Anthropic models, which another endpoint need not have.
         if self.api_base and not self.model:
             raise ValueError("NEMESIS_API_BASE needs NEMESIS_MODEL, the model's name there")

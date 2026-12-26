@@ -34,6 +34,12 @@ class LLM:
         ``messages`` is a list of ``{"role": ..., "content": ...}`` dicts in the
         OpenAI chat format that LiteLLM normalizes across providers.
         """
+        if self.settings.chatgpt:
+            from . import chatgpt
+
+            text, reason = chatgpt.complete(self.model, system, messages)
+            return self._checked(text, reason)
+
         # Imported lazily so the package imports (and tests) without LiteLLM or
         # API keys present. Real calls require ``pip install litellm`` + creds.
         import litellm
@@ -57,10 +63,12 @@ class LLM:
             options["api_key"] = (key and key.get_secret_value()) or "none"
         resp = litellm.completion(model=model, messages=full, **options)
         choice = resp["choices"][0]
-        reason = choice.get("finish_reason")
-        text = choice["message"]["content"]
+        return self._checked(choice["message"]["content"], choice.get("finish_reason"))
+
+    @staticmethod
+    def _checked(text: str | None, reason: str | None) -> str:
         # A refusal is a successful response, so without this it would pass for an answer.
-        if reason == "content_filter":
+        if reason in ("content_filter", "refusal"):
             raise NoReplyError("the provider's safety filter declined the request")
         if not text:
             raise NoReplyError(f"the reply was empty, finish reason: {reason}")
