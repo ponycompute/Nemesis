@@ -26,6 +26,8 @@ released yet.
 - XBOW local benchmark runner (`nemesis benchmark xbow`): hints-free single-shot
   runs with randomized flags, Compose/egress lifecycle and per-target results.
 - `NEMESIS_MAX_OUTPUT_CHARS` and `NEMESIS_ATTACK_TIME_BUDGET` settings.
+- The executive summary is compared with the audit log. Reports list every statement
+  about which checks ran that the log contradicts. This adds one model call per run.
 
 ### Changed
 
@@ -35,6 +37,9 @@ released yet.
 - Findings are rated from what tools report, not from what the RoE permits (#8).
 - nikto results count as evidence: proven file upload and deletion are rated `low`,
   and other reported vulnerabilities are listed as suspected.
+- The default `eco` profile uses Claude Opus 4.8 instead of Claude Sonnet 5.5 for the
+  exploit, post-exploit and reporter agents, because Sonnet 5.5's safety filter declined
+  their requests in a live run. A run costs more than before.
 
 ### Fixed
 
@@ -57,7 +62,15 @@ released yet.
 - Attack verification no longer confirms a finding when the negative control failed
   or printed nothing, or when the reproduction prints the signal without reaching the
   target.
+- Agents now see which checks ran in the whole engagement, and which were left out.
+  Without it, a summary could call a check outstanding that had run in an earlier phase.
+- The model planner now sees tool output when it picks a phase. Without it, a run could
+  skip validation and report nothing even though recon had seen a vulnerability.
 - Scope gate gaps for ranges, option values and extra targets (#4).
 - `nmap` inside the confined sandbox (#6).
 - Mistyped RoE files and unsafe catalog entries are refused (#9).
 - Problems found by a full engagement against lab targets (#11).
+- Provider keys in `.env` are used, as the install steps say; before, only
+  exported variables were.
+- A model reply that is refused or empty is reported as such, instead of as an
+  empty analysis or an invalid planner choice.

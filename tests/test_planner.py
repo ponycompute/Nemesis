@@ -2,6 +2,7 @@ from nemesis.agents.planner import ModelPlanner, SequentialPlanner
 from nemesis.config import Profile, load_settings
 from nemesis.graph import Engine
 from nemesis.roe import RulesOfEngagement
+from nemesis.state import CommandRecord
 from nemesis.tools.sandbox import SandboxResult
 
 
@@ -103,6 +104,47 @@ def test_default_model_planner_rejects_attack_phases():
     # out-of-bounds choice falls back to the deterministic exploit phase.
     out = _planner('{"next": "attack"}').choose_next({"context": {"recon_done": True}})
     assert out == "exploit"
+
+
+# --- what the model sees when it picks a phase ---------------------------
+
+class RecordingLLM(FakeLLM):
+    def complete(self, system, messages):
+        self.prompt = messages[0]["content"]
+        return super().complete(system, messages)
+
+
+def _command(output: str, **kw) -> CommandRecord:
+    base = dict(agent="recon", target="t", command="sslscan t:443", allowed=True,
+                executed=True, exit_code=0, output=output)
+    return CommandRecord(**{**base, **kw})
+
+
+def _routing_prompt(commands: list[CommandRecord]) -> str:
+    llm = RecordingLLM('{"next": "exploit"}')
+    planner = ModelPlanner(make_roe(), load_settings(planner="model"), llm=llm)
+    state = {"context": {"recon_done": True}, "commands": commands}
+    assert planner.choose_next(state) == "exploit"
+    return llm.prompt
+
+
+def test_phase_choice_sees_what_recon_found():
+    # Recon findings are all INFO, so without the output it looks like nothing was found.
+    prompt = _routing_prompt([_command("TLSv1.2 vulnerable to heartbleed")])
+    assert "$ sslscan t:443" in prompt
+    assert "vulnerable to heartbleed" in prompt
+
+
+def test_phase_choice_leaves_out_blocked_commands():
+    blocked = _command("", command="nikto -h t", allowed=False, executed=False)
+    assert "nikto" not in _routing_prompt([blocked])
+
+
+def test_phase_choice_shares_a_bounded_amount_of_output():
+    prompt = _routing_prompt([_command("x" * 4000, command=f"nmap h{i}") for i in range(40)])
+    assert all(f"$ nmap h{i}\n" in prompt for i in range(40))
+    assert prompt.count("x" * 600) == 40
+    assert len(prompt) < 30_000
 
 
 # --- end-to-end ----------------------------------------------------------

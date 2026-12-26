@@ -121,6 +121,29 @@ class CommandRecord(BaseModel):
         return "completed"
 
 
+class SkippedCheck(BaseModel):
+    """A check that was offered but not run before its phase ended."""
+
+    tool: str
+    target: str
+
+
+class LogConflict(BaseModel):
+    """A passage of the summary that the audit log contradicts."""
+
+    quote: str  # the model's words
+    log: str  # what the log says instead
+
+
+class SummaryCheck(BaseModel):
+    """How the summary compares with the audit log (see ``summary_check``)."""
+
+    checked: int = 0
+    unmatched: int = 0  # statements that could not be compared
+    conflicts: list[LogConflict] = Field(default_factory=list)
+    error: str = ""  # why there was no comparison, if there was none
+
+
 def _merge_dict(a: dict, b: dict) -> dict:
     out = dict(a)
     out.update(b)
@@ -148,4 +171,5 @@ class EngagementState(TypedDict, total=False):
     # Set by the orchestrator to route to the next agent.
     next_agent: str
     summary: str  # the model's executive summary, also quoted in the report
+    summary_check: SummaryCheck | None  # None if there was nothing to compare
     report: str
