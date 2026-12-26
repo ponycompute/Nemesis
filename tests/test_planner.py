@@ -71,6 +71,40 @@ def test_model_cannot_rerun_completed_phase():
     assert out == "exploit"
 
 
+# --- opt-in attack mode phases -------------------------------------------
+
+def test_attack_sequential_walks_recon_attack_verify_post_exploit_then_report():
+    p = SequentialPlanner(attack_mode=True)
+    assert p.choose_next({"context": {}}) == "recon"
+    assert p.choose_next({"context": {"recon_done": True}}) == "attack"
+    assert p.choose_next({"context": {"recon_done": True, "attack_done": True}}) == "verify"
+    assert p.choose_next({"context": {
+        "recon_done": True, "attack_done": True, "verify_done": True,
+    }}) == "post_exploit"
+    assert p.choose_next({"context": {
+        "recon_done": True, "attack_done": True, "verify_done": True,
+        "post_exploit_done": True,
+    }}) == "reporter"
+
+
+def test_attack_model_planner_can_choose_attack_and_verify():
+    roe = make_roe(allow_exploitation=True, max_intrusiveness=5)
+    settings = load_settings(planner="model", attack_mode=True, dry_run=True)
+    attack = ModelPlanner(roe, settings, llm=FakeLLM('{"next": "attack"}'))
+    assert attack.choose_next({"context": {"recon_done": True}}) == "attack"
+    verify = ModelPlanner(roe, settings, llm=FakeLLM('{"next": "verify"}'))
+    assert verify.choose_next({
+        "context": {"recon_done": True, "attack_done": True}
+    }) == "verify"
+
+
+def test_default_model_planner_rejects_attack_phases():
+    # Attack phases are not available unless attack_mode is on; the model's
+    # out-of-bounds choice falls back to the deterministic exploit phase.
+    out = _planner('{"next": "attack"}').choose_next({"context": {"recon_done": True}})
+    assert out == "exploit"
+
+
 # --- end-to-end ----------------------------------------------------------
 
 def test_engine_model_planner_dry_run_completes():

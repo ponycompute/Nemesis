@@ -23,7 +23,7 @@ from ..state import CommandRecord, EngagementState, Finding
 from ..tools.discovery import live_hosts, open_services, reached_nothing
 from ..tools.evidence import extract_evidence
 from ..tools.registry import Tool, ToolRegistry
-from ..tools.sandbox import Sandbox
+from ..tools.sandbox import ATTACK_MIN_INTENSITY, SHELL_TOOL, Sandbox, clip
 
 if TYPE_CHECKING:
     from .planner import Planner
@@ -117,10 +117,49 @@ class Agent:
             started_at=started_at if executed else None,
             exit_code=result.exit_code if executed else None,
             unreachable=executed and reached_nothing(command, result.output),
-            output=result.output[:4000],
+            output=clip(result.output, self.settings.max_output_chars),
             evidence=extract_evidence(command, result.stdout) if executed else [],
             hosts=live_hosts(command, result.stdout) if executed else [],
             services=open_services(command, result.stdout) if executed else [],
+        )
+
+    def run_shell(self, command: str, offline: bool = False) -> CommandRecord:
+        """Run one free-shell command in the sandbox, recording the outcome.
+
+        Only usable in opt-in attack mode with an RoE that authorizes
+        exploitation at intensity 4 or above. Unlike :meth:`run_command`, the
+        command is a shell string, so scope is enforced by the whole-scope egress
+        firewall rather than by parsing targets out of the argument list. An
+        ``offline`` command runs with that firewall closed, so it has no target.
+        """
+        target = "" if offline else ",".join(self.roe.in_scope)
+        allowed, reason = self.sandbox.check_shell(command)
+        if not allowed:
+            return CommandRecord(
+                agent=self.role, target=target, command=command,
+                allowed=False, executed=False, tool=SHELL_TOOL,
+                intensity=ATTACK_MIN_INTENSITY, reason=reason,
+            )
+        started_at = datetime.now(timezone.utc).isoformat()
+        try:
+            result = self.sandbox.run_shell(command, offline=offline)
+        except ScopeError as exc:
+            return CommandRecord(
+                agent=self.role, target=target, command=command,
+                allowed=False, executed=False, tool=SHELL_TOOL,
+                intensity=ATTACK_MIN_INTENSITY, reason=str(exc),
+            )
+        executed = not self.settings.dry_run
+        printed = result.output
+        output = clip(printed, self.settings.max_output_chars)
+        return CommandRecord(
+            agent=self.role, target=target, command=command,
+            allowed=True, executed=executed, tool=SHELL_TOOL,
+            intensity=ATTACK_MIN_INTENSITY,
+            started_at=started_at if executed else None,
+            exit_code=result.exit_code if executed else None,
+            output=output, full_output=printed if output != printed else "",
+            reason="offline check, network closed" if offline else "",
         )
 
     def ask(self, content: str) -> str:

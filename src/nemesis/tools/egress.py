@@ -99,6 +99,65 @@ class EgressPolicy:
             networks = allowed + networks
         return cls(tuple(dict.fromkeys(networks)), tuple(dict.fromkeys(hosts)))
 
+    @classmethod
+    def for_scope(
+        cls,
+        roe: RulesOfEngagement,
+        resolve: Callable[[str], list[str]] = resolve_host,
+    ) -> EgressPolicy:
+        """Open every address in the approved scope, for a free-shell command.
+
+        A free-shell command cannot be parsed for the targets it names, so the
+        firewall opens the whole scope instead. Exclusions are carved out; a
+        hostname that resolves to an excluded or unapproved non-public address
+        refuses the policy, just as it does for a single command. Wildcard
+        entries cannot be expanded without DNS and are left closed.
+
+        The firewall filters by address only and nothing else checks a shell
+        command, so an exclusion that names a host, port or path closes every
+        address it stands for. One that cannot be turned into addresses refuses
+        the policy.
+        """
+        networks: list[IPNetwork] = []
+        pinned: list[IPNetwork] = []  # addresses of in-scope hostnames, one per ``hosts`` item
+        hosts: list[tuple[str, str]] = []
+        for entry in roe.in_scope:
+            if "*" in entry or "?" in entry:
+                continue
+            for part in roe.testable_targets(entry):
+                target = Target.parse(part)
+                if target is None or (target.net is None and target.host is None):
+                    raise EgressError(f"cannot determine the network of scope entry {part!r}")
+                if not roe.is_target_in_scope(part):
+                    raise EgressError(f"scope entry {part!r} is excluded or not in scope")
+                if target.net is not None:
+                    networks.append(target.net)
+                    continue
+                addresses = resolve(target.host)
+                if not addresses:
+                    raise EgressError(f"in-scope host {target.host!r} has no address")
+                for address in addresses:
+                    resolved = Target.parse(address)
+                    if resolved is None or resolved.net is None:
+                        raise EgressError(f"{target.host!r} resolved to unusable {address!r}")
+                    _check_resolved(roe, target.host, resolved)
+                    pinned.append(resolved.net)
+                    hosts.append((str(resolved.net.network_address), target.host))
+        if not networks and not pinned:
+            return cls()
+
+        excluded = _excluded_networks(roe, resolve, refuse_wildcards=bool(networks))
+        for net, (address, host) in zip(pinned, hosts, strict=True):
+            if any(net.version == gone.version and net.overlaps(gone) for gone in excluded):
+                raise EgressError(
+                    f"in-scope host {host!r} shares address {address} with an out_of_scope "
+                    "entry; the firewall cannot tell them apart for a free shell"
+                )
+        networks = subtract_networks(networks, excluded) + pinned
+        if not networks:
+            raise EgressError("the exclusions cover every address a free shell could reach")
+        return cls(tuple(dict.fromkeys(networks)), tuple(dict.fromkeys(hosts)))
+
     def ruleset(self) -> str:
         """An nftables script that atomically replaces the current policy."""
         accept = []

@@ -14,11 +14,12 @@ from __future__ import annotations
 import pathlib
 
 import typer
+from pydantic import ValidationError
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from .config import Profile, load_settings
+from .config import Profile, Settings, load_settings
 from .export import EngagementRecord, ExportError, renderer_for
 from .graph import Engine
 from .roe import RulesOfEngagement, ScopeError
@@ -39,6 +40,16 @@ def _load_roe(path: str) -> RulesOfEngagement:
         return RulesOfEngagement.from_file(p)
     except ScopeError as exc:
         console.print(f"[red]Invalid RoE:[/red] {exc}")
+        raise typer.Exit(2) from exc
+
+
+def _load_settings(**overrides) -> Settings:
+    try:
+        return load_settings(**overrides)
+    except ValidationError as exc:
+        for error in exc.errors():
+            name = ".".join(str(part) for part in error["loc"])
+            console.print(f"[red]Invalid setting[/red] {name}: {error['msg']}")
         raise typer.Exit(2) from exc
 
 
@@ -64,12 +75,21 @@ def scope_check(
 def run(
     objective: str = typer.Option(..., help="What the engagement should accomplish."),
     roe: str = typer.Option(..., help="Path to the RoE YAML file."),
-    profile: Profile = typer.Option(Profile.ECO, help="Model profile."),
-    planner: str = typer.Option(
-        "sequential", help="Routing strategy: 'sequential' or 'model' (LLM-driven)."
+    profile: Profile | None = typer.Option(
+        None, help="Model profile. Default: NEMESIS_PROFILE, else eco."
     ),
-    catalog: str = typer.Option(
-        None, help="Path to a custom tool catalog (YAML). Defaults to the bundled one."
+    planner: str | None = typer.Option(
+        None, help="Routing strategy: 'sequential' or 'model' (LLM-driven). "
+                   "Default: NEMESIS_PLANNER, else sequential."
+    ),
+    catalog: str | None = typer.Option(
+        None, help="Path to a custom tool catalog (YAML). "
+                   "Default: NEMESIS_CATALOG_PATH, else the bundled one."
+    ),
+    attack: bool = typer.Option(
+        False, "--attack",
+        help="Enable opt-in attack mode: free shell + web attack loop + verification. "
+             "Requires an RoE with allow_exploitation: true and max_intrusiveness >= 4.",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Validate and log; never execute."),
     yes: bool = typer.Option(False, "--yes", help="Skip the interactive scope confirmation."),
@@ -80,6 +100,20 @@ def run(
     """Run an autonomous engagement within the approved scope."""
     r = _load_roe(roe)
     console.print(Panel(r.summary(), title="Rules of Engagement"))
+    if planner not in (None, "sequential", "model"):
+        console.print(f"[red]Invalid --planner:[/red] {planner} (use 'sequential' or 'model')")
+        raise typer.Exit(2)
+    # A flag that was not given must not hide its environment variable.
+    settings = _load_settings(
+        profile=profile, dry_run=dry_run or None, planner=planner, catalog_path=catalog,
+        attack_mode=attack or None,
+    )
+    if settings.attack_mode and not (r.allow_exploitation and r.max_intrusiveness >= 4):
+        console.print(
+            "[red]Invalid attack mode:[/red] requires allow_exploitation: true "
+            "and max_intrusiveness >= 4 in the RoE."
+        )
+        raise typer.Exit(2)
 
     if not yes:
         confirmed = typer.confirm(
@@ -100,19 +134,18 @@ def run(
         console.print(f"[red]Invalid --out:[/red] cannot write a file at {out}")
         raise typer.Exit(2)
 
-    if planner not in ("sequential", "model"):
-        console.print(f"[red]Invalid --planner:[/red] {planner} (use 'sequential' or 'model')")
-        raise typer.Exit(2)
-    if catalog:
+    if settings.catalog_path:
         try:  # validate early so a bad catalog fails before the run starts
-            load_catalog(catalog)
+            load_catalog(settings.catalog_path)
         except CatalogError as exc:
             console.print(f"[red]Invalid catalog:[/red] {exc}")
             raise typer.Exit(2) from exc
-    settings = load_settings(
-        profile=profile, dry_run=dry_run, planner=planner, catalog_path=catalog
-    )
-    if dry_run:
+    if settings.attack_mode:
+        console.print(
+            "[cyan]Attack mode:[/cyan] free shell inside the sandbox, confined by the "
+            "whole-scope egress firewall."
+        )
+    if settings.dry_run:
         console.print("[cyan]Dry-run: commands will be logged, not executed.[/cyan]")
 
     engine = Engine(r, settings)

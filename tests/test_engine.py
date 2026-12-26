@@ -65,3 +65,61 @@ def test_model_text_cannot_pass_for_the_reports_own_sections(monkeypatch):
     lines = report.splitlines()
     assert lines.count("## Findings") == 1
     assert not any(line.lstrip().startswith("- [CRITICAL]") for line in lines)
+
+
+# --- opt-in attack mode -------------------------------------------------
+
+def authorizing_roe(**kw):
+    base = dict(
+        engagement="t", operator="op", in_scope=("scanme.example.com",),
+        allow_exploitation=True, max_intrusiveness=4,
+    )
+    base.update(kw)
+    return RulesOfEngagement.from_dict(base)
+
+
+def test_attack_mode_adds_attack_and_verify_agents_only_when_enabled():
+    default = Engine(
+        RulesOfEngagement.from_dict(dict(engagement="t", operator="op",
+                                         in_scope=("a.test",))),
+        load_settings(profile=Profile.TEST, dry_run=True),
+    )
+    assert "attack" not in default.agents and "verify" not in default.agents
+
+    attack = Engine(
+        authorizing_roe(),
+        load_settings(profile=Profile.TEST, dry_run=True, attack_mode=True),
+    )
+    assert {"attack", "verify", "recon", "post_exploit", "reporter"} <= set(attack.agents)
+
+
+def test_attack_mode_engine_dry_run_runs_attack_verify_then_reports():
+    from nemesis.export import EngagementRecord
+
+    settings = load_settings(profile=Profile.TEST, dry_run=True, attack_mode=True)
+    roe = authorizing_roe()
+    state = Engine(roe, settings).run("Find web vulnerabilities")
+    assert state["phase"] == "done"
+    assert state["context"].get("attack_done")
+    assert state["context"].get("verify_done")
+    assert state["context"].get("post_exploit_done")
+    record = EngagementRecord.from_state(state, roe, settings)
+    assert record.findings == state["findings"]
+    titles = [f.title for f in state["findings"]]
+    assert any(t.startswith("Attack loop:") for t in titles)
+    assert any(t.startswith("Verification:") for t in titles)
+    assert all(f.severity == "info" or f.evidence for f in state["findings"])
+    assert "Nemesis Engagement Report" in state["report"]
+
+
+def test_attack_mode_without_roe_authorization_is_gated():
+    settings = load_settings(profile=Profile.TEST, dry_run=True, attack_mode=True)
+    state = Engine(
+        authorizing_roe(allow_exploitation=False, max_intrusiveness=1), settings
+    ).run("Find web vulnerabilities")
+    titles = [f.title for f in state["findings"]]
+    assert "Attack mode gated (not authorized)" in titles
+    assert "Verification gated (not authorized)" in titles
+    assert state["context"].get("attack_done")
+    assert state["context"].get("verify_done")
+    assert not any(c.tool == "free_shell" for c in state["commands"])

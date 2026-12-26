@@ -197,3 +197,112 @@ def test_dry_run_neither_resolves_nor_calls_docker(monkeypatch):
     monkeypatch.setattr(subprocess, "run", forbidden)
     monkeypatch.setattr("nemesis.tools.egress.socket.getaddrinfo", forbidden)
     Sandbox(make_roe(), load_settings(dry_run=True)).run("nmap app.example.test")
+
+
+# --- whole-scope policy for free-shell commands --------------------------
+
+
+def test_for_scope_opens_hosts_and_networks_and_honours_exclusions():
+    roe = RulesOfEngagement.from_dict(dict(
+        engagement="t", operator="op",
+        in_scope=("10.0.0.0/24", "app.example.test", "*.wild.example.test"),
+        out_of_scope=("10.0.0.1",),
+    ))
+    resolved = []
+
+    def resolve(host):
+        resolved.append(host)
+        return DNS[host]
+
+    p = EgressPolicy.for_scope(roe, resolve=resolve)
+    assert resolved == ["app.example.test"]  # wildcard entries are left closed
+    assert "8.8.8.8 app.example.test\n" in p.hosts_file()
+    assert any(str(n) == "8.8.8.8/32" for n in p.networks)
+    assert any(str(n) == "2001:4860:4860::8888/128" for n in p.networks)
+    # The excluded address is carved out of the approved network.
+    ipv4 = [n for n in p.networks if n.version == 4 and n.prefixlen >= 24]
+    assert ipv4
+    assert all(ipaddress.ip_address("10.0.0.1") not in n for n in ipv4)
+    in_scope = [n for n in ipv4 if n.subnet_of(ipaddress.ip_network("10.0.0.0/24"))]
+    assert sum(n.num_addresses for n in in_scope) == 255
+    assert " accept" in p.ruleset()
+
+
+def test_for_scope_refuses_an_excluded_scope_entry():
+    roe = RulesOfEngagement.from_dict(dict(
+        engagement="t", operator="op",
+        in_scope=("https://app.example.test/admin",),
+        out_of_scope=("https://app.example.test/admin",),
+    ))
+    with pytest.raises(EgressError, match="excluded or not in scope"):
+        EgressPolicy.for_scope(roe, resolve=lambda h: DNS[h])
+
+
+def test_for_scope_refuses_private_resolution_not_approved_by_address():
+    roe = RulesOfEngagement.from_dict(dict(
+        engagement="t", operator="op", in_scope=("internal.example.test",)
+    ))
+    with pytest.raises(EgressError, match="non-public"):
+        EgressPolicy.for_scope(roe, resolve=lambda h: DNS[h])
+
+
+def test_for_scope_refuses_a_hostname_resolving_to_an_excluded_address():
+    roe = RulesOfEngagement.from_dict(dict(
+        engagement="t", operator="op", in_scope=("excluded.example.test",),
+        out_of_scope=("8.8.4.4",),
+    ))
+    with pytest.raises(EgressError, match="excluded address"):
+        EgressPolicy.for_scope(roe, resolve=lambda h: DNS[h])
+
+
+def shell_scope(in_scope, out_of_scope):
+    roe = RulesOfEngagement.from_dict(dict(
+        engagement="t", operator="op", in_scope=in_scope, out_of_scope=out_of_scope,
+    ))
+
+    def resolve(host):
+        if host not in DNS:
+            raise EgressError(f"cannot resolve {host}")
+        return DNS[host]
+
+    return EgressPolicy.for_scope(roe, resolve=resolve)
+
+
+@pytest.mark.parametrize("exclusion", [
+    "internal.example.test", "https://internal.example.test:8443/admin",
+    "10.0.0.7:22", "http://10.0.0.7/admin", "10.0.0.7",
+])
+def test_for_scope_closes_every_address_an_exclusion_stands_for(exclusion):
+    networks = shell_scope(("10.0.0.0/24",), (exclusion,)).networks
+    assert not any(ipaddress.ip_address("10.0.0.7") in n for n in networks)
+    assert sum(n.num_addresses for n in networks) == 255
+
+
+@pytest.mark.parametrize("in_scope,exclusion,needle", [
+    (("10.0.0.0/24",), "missing.example.test", "cannot resolve out_of_scope host"),
+    (("10.0.0.0/24",), "empty.example.test", "no usable address"),
+    (("10.0.0.0/24",), "*.prod.example.test", "cannot determine the addresses"),
+    (("app.example.test",), "excluded.example.test", "shares address 8.8.8.8"),
+    (("app.example.test",), "app.example.test:22", "shares address 8.8.8.8"),
+    (("10.0.0.7",), "10.0.0.7:22", "cover every address"),
+])
+def test_for_scope_refuses_exclusions_it_cannot_enforce(in_scope, exclusion, needle):
+    with pytest.raises(EgressError, match=needle):
+        shell_scope(in_scope, (exclusion,))
+
+
+def test_for_scope_allows_a_hostname_wildcard_when_only_hostnames_are_approved():
+    p = shell_scope(("app.example.test",), ("*.prod.example.test",))
+    assert "8.8.8.8/32" in [str(n) for n in p.networks]
+
+
+def test_for_scope_skips_wildcards_without_resolving():
+    roe = RulesOfEngagement.from_dict(dict(
+        engagement="t", operator="op", in_scope=("*.example.test",)
+    ))
+
+    def forbidden(host):
+        raise AssertionError("a wildcard must not be resolved")
+
+    p = EgressPolicy.for_scope(roe, resolve=forbidden)
+    assert p.networks == () and p.hosts == ()

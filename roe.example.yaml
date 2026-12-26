@@ -23,7 +23,8 @@ out_of_scope:
 allow_exploitation: false
 
 # 1 = light (recon-grade), higher = more aggressive. Keep as low as the
-# engagement allows.
+# engagement allows. `nemesis run --attack` requires allow_exploitation: true
+# AND max_intrusiveness of 4 or 5; it refuses to start otherwise.
 max_intrusiveness: 1
 
 notes: >
