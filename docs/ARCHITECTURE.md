@@ -26,6 +26,7 @@ scope at every layer.
 | `nemesis.agents.*` | Orchestrator + specialists (recon, exploit, post-exploit, reporter). |
 | `nemesis.graph` | `Engine` (dependency-light driver) and `build_graph` (LangGraph). |
 | `nemesis.export` | Saves the engagement record (JSON) and renders it as HTML or a CSV timeline. |
+| `nemesis.attack_chain` | Links hosts, services and issues from the record, for the HTML report's graph. |
 | `nemesis.cli` | Operator entry point with the scope-confirmation gate. |
 
 ## The RoE gate (safety core)
@@ -250,6 +251,13 @@ content policy blocks all loading, and model text is labelled and shown without
 links or images. CSV cells that a spreadsheet would read as a formula get a
 leading `'`.
 
+The HTML report draws an **attack chain** (`nemesis.attack_chain`): host, service, issue.
+It is built from the structured results of executed commands, never from model text, and
+keeps the evidence's `confirmed` or `suspected` status. Issues are not linked to each
+other, because no tool reports that one leads to another. It needs no graph database:
+one engagement is a small tree that the record already holds. A database would only
+help with queries across many engagements.
+
 ## Execution model
 
 - Commands run via `docker exec`, without a shell, into the `nemesis-sandbox` container defined in
@@ -311,7 +319,8 @@ gate, the intensity gate, the sandbox, and the step cap identically.
   _(shipped — `nemesis export`.)_
 - **MCP server** so other agents/IDEs can drive Nemesis within the same RoE.
   _(shipped — `nemesis mcp serve`, see **MCP interface** above.)_
-- **Attack-chain graph** (Neo4j) to persist and visualize how findings connect.
+- **Attack-chain graph** of how hosts, services and findings connect.
+  _(shipped — in the HTML report, see **Audit trail** above.)_
 - **Blue/verify loop** — feed findings to a defensive check that confirms a fix.
 
 ## Non-goals

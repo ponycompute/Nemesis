@@ -17,6 +17,8 @@ released yet.
 - Web checks on any port where a service scan finds HTTP (#12).
 - Saved engagement records, exported as HTML reports and CSV timelines with
   `nemesis export` (#13).
+- Attack chain graph in the HTML report: hosts, services and the issues reported on
+  them, with confirmed and suspected issues kept apart.
 
 ### Changed
 

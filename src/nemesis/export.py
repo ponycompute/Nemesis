@@ -5,7 +5,8 @@ Engagement, every finding with its evidence, and every command with its output.
 The other formats are rendered from a saved record alone, so exporting never
 needs the sandbox, a model or the target, and never repeats a test:
 
-* ``.html`` — a report to read or print: one file, no scripts, nothing loaded.
+* ``.html`` — a report to read or print, with the attack chain drawn as a graph: one
+  file, no scripts, nothing loaded.
 * ``.csv`` — the attack timeline, one row per command, with the ``message``,
   ``datetime`` and ``timestamp_desc`` columns that Timesketch imports. Defenders
   can line it up with their own logs.
@@ -32,6 +33,7 @@ from typing import Literal, get_args
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field, ValidationError
 
+from .attack_chain import HostNode, Issue, ServiceNode, build_attack_chain
 from .config import Settings
 from .roe import RulesOfEngagement
 from .state import CommandRecord, EngagementState, Finding, Severity
@@ -174,7 +176,30 @@ th { overflow-wrap: normal; }
 .timeline { table-layout: fixed; min-width: 720px; }
 .time { width: 92px; } .took { width: 64px; } .tool { width: 150px; } .result { width: 190px; }
 .blocked { color: #b3261e; }
+.chain, .chain ul { list-style: none; margin: 0; padding: 0; }
+.chain { min-width: 720px; font-size: 13px; }
+.chain li { display: flex; align-items: center; position: relative; }
+.chain > li { margin: 0 0 14px; }
+.chain ul { flex: 1; margin-left: 28px; }
+.chain ul li { padding: 4px 0 4px 28px; }
+/* A trunk beside the children, and a branch from it to each of them. */
+.chain .linked::after { content: ""; position: absolute; left: 100%; top: 50%; width: 30px;
+  border-top: 2px solid #7b838b; }
+.chain ul li::before { content: ""; position: absolute; left: 0; top: 50%; width: 28px;
+  border-top: 2px solid #7b838b; }
+.chain ul li.suspected::before { border-top-style: dashed; }
+.trunk { position: absolute; left: 0; top: 0; bottom: 0; border-left: 2px solid #7b838b; }
+.chain li:first-child > .trunk { top: 50%; }
+.chain li:last-child > .trunk { bottom: 50%; }
+.node { position: relative; flex: none; box-sizing: border-box; width: 190px;
+  border: 1px solid #7b838b; border-radius: 6px; padding: 7px 10px; background: #fff;
+  overflow-wrap: anywhere; }
+.issue > .node { flex: 1; width: auto; border-width: 2px; }
+.suspected > .node { border: 1px dashed #7b838b; }
+.node b, .node small { display: block; }
+.node small { color: #5b636b; font-size: 12px; }
 @media print { body { padding: 0; max-width: none; } .timeline { min-width: 0; }
+  .chain { min-width: 0; } .node { width: 150px; } .chain ul li { break-inside: avoid; }
   h2, h3 { break-after: avoid; }
   tr { break-inside: avoid; } thead { display: table-header-group; } }
 """
@@ -252,6 +277,59 @@ def _timeline_rows(record: EngagementRecord) -> str:
     return "".join(rows)
 
 
+def _chain_issue(issue: Issue) -> str:
+    e = issue.evidence
+    if issue.confirmed:
+        status, label = "confirmed", f'<span class="sev {e.severity}">{e.severity.upper()}</span>'
+    else:
+        status, label = "suspected", ""
+    source = f"{status.capitalize()} by {issue.tool}" + (f" ({e.check})" if e.check else "")
+    return (
+        f'<li class="issue {status}"><i class="trunk"></i><div class="node">'
+        f"<b>{label}{escape(e.title)}</b>"
+        f"<small>{escape('. '.join([source, *e.ids[:3]]))}</small></div></li>"
+    )
+
+
+def _chain_service(s: ServiceNode) -> str:
+    issues = "".join(map(_chain_issue, s.issues))
+    name = f"{s.port} {s.protocol}".strip() if s.port else "Whole host"
+    return (
+        f'<li><i class="trunk"></i><div class="node{" linked" if issues else ""}">'
+        f"<b>{escape(name)}</b><small>Reported by {escape(s.found_by)}</small></div>"
+        f"{f'<ul>{issues}</ul>' if issues else ''}</li>"
+    )
+
+
+def _chain_host(h: HostNode) -> str:
+    return (
+        f'<li><div class="node linked"><b>{escape(h.name)}</b>'
+        f"<small>Seen by {escape(h.found_by)}</small></div>"
+        f"<ul>{''.join(map(_chain_service, h.services.values()))}</ul></li>"
+    )
+
+
+def _attack_chain(record: EngagementRecord) -> str:
+    hosts = build_attack_chain(record.timeline())
+    linked = [h for h in hosts if h.services]
+    bare = [h.name for h in hosts if not h.services]
+    if not hosts:
+        return "<p>No live host, service or issue was observed.</p>"
+    html = (
+        '<p class="muted">Host, service, then issue, as tools reported them. A solid box is a '
+        "confirmed issue and a dashed one is only suspected. A link does not mean that an issue "
+        "was exploited, or that issues can be combined. Only HTTP and TLS services, and ports "
+        "with an issue, are shown. No issue does not mean that a service is safe: the timeline "
+        "lists what was checked.</p>"
+    )
+    if linked:
+        rows = "".join(map(_chain_host, linked))
+        html += f'<div class="scroll"><ul class="chain">{rows}</ul></div>'
+    if bare:
+        html += f"<p>Live hosts with nothing to show here: {escape(', '.join(bare))}.</p>"
+    return html
+
+
 def render_html(record: EngagementRecord) -> str:
     roe = record.roe
     order = {s: i for i, s in enumerate(reversed(get_args(Severity)))}
@@ -291,6 +369,8 @@ def render_html(record: EngagementRecord) -> str:
         + "".join(f"<dt>{k}</dt><dd>{escape(v)}</dd>" for k, v in facts.items())
         + "</dl><h2>Executive summary</h2>"
         + (_model_text(record.summary) if record.summary else "<p>None recorded.</p>")
+        + "<h2>Attack chain</h2>"
+        + _attack_chain(record)
         + "<h2>Confirmed findings</h2>"
         + ("".join(map(_finding, rated)) or "<p>No vulnerability was confirmed.</p>")
         + "<h2>Suspected issues and notes</h2>"
