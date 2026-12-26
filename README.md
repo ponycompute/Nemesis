@@ -189,18 +189,26 @@ the report has no written analysis.
 ## Terminal UI
 
 `nemesis-tui` is an optional front end for `nemesis run`, written in Rust with
-[Ratatui](https://ratatui.rs). Set the objective, model and mode on one screen,
-confirm the scope, and follow the log.
+[Ratatui](https://ratatui.rs). You work with it as with a coding agent: say what the
+engagement should find out, and each agent reports its checks and evidence in the
+conversation as it goes.
 
 ```bash
 cargo install --locked --path tui    # needs Rust 1.88 or newer
 nemesis-tui                          # with the virtual environment active
 ```
 
-It starts the `nemesis` command and shows what it prints, so every safety gate applies
-unchanged. Runs are dry unless you switch **Mode** to live, and you confirm the scope
-before each one. Ctrl-C stops a run; results are saved only when a run finishes.
-`nemesis-tui --help` lists the options.
+- **Settings** (Tab, or `/settings`): scope file, dry run or live, planner and models. Runs
+  are dry until you switch **Mode** to live.
+- **Decisions** are yours. You confirm the scope before each run, and again before active
+  vulnerability checks. The scope, exclusions and evidence stay on screen throughout.
+- **Messages** go to the orchestrator. It answers, and with the `model` planner they guide
+  which of the permitted checks comes next. After the report, ask about the results.
+- **`/finish`** ends a run early and still writes the report. Ctrl-C stops it without one.
+- **Ctrl-O** shows each command and its output. `/help` lists the commands.
+
+It starts the `nemesis` command and shows what it reports, so every safety gate applies
+unchanged. It does not run attack mode. `nemesis-tui --help` lists the options.
 
 ## Tool catalog & intensity
 

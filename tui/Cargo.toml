@@ -10,9 +10,12 @@ publish = false
 
 [dependencies]
 clap = { version = "4.5", features = ["derive", "env"] }
-# The unstable feature only adds Paragraph::line_count, which scrolling the log needs.
-ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
+ratatui = "0.30.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+textwrap = "0.16.4"
 tui-input = "0.15"
+unicode-width = "0.2.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

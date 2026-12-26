@@ -28,8 +28,9 @@ released yet.
 - `NEMESIS_MAX_OUTPUT_CHARS` and `NEMESIS_ATTACK_TIME_BUDGET` settings.
 - The executive summary is compared with the audit log. Reports list every statement
   about which checks ran that the log contradicts. This adds one model call per run.
-- `nemesis-tui`, a terminal UI (Rust, Ratatui) to set up, confirm and follow a run. It
-  drives the `nemesis` CLI, so all safety gates apply.
+- `nemesis-tui`, a terminal UI (Rust, Ratatui) in which a run is a conversation: each agent
+  shows its checks and evidence live, and you can answer, steer and ask. It drives the
+  `nemesis` CLI, so all safety gates apply.
 - `NEMESIS_API_BASE` and `NEMESIS_API_KEY` send model calls to any OpenAI-compatible
   endpoint, such as a local model server, a gateway or a subscription proxy.
 - `nemesis run --events` reports a run live as JSON lines and lets the operator answer

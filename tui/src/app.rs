@@ -8,203 +8,41 @@ use tui_input::backend::crossterm::EventHandler;
 use tui_input::{Input, InputRequest};
 
 use crate::engine::{self, Run, RunConfig};
+use crate::settings::Settings;
+use crate::transcript::{Entry, Transcript};
 
-/// A setting with a fixed set of values, each with a one-line explanation.
-pub struct Choice {
-    options: &'static [(&'static str, &'static str)],
-    selected: usize,
-}
+const HELP: &str = "/settings  scope file, model, planner, dry run or live\n\
+                    /finish    skip the remaining checks and write the report\n\
+                    /new       start another engagement\n\
+                    /quit      leave\n\
+                    Anything else is a message to the orchestrator.";
 
-impl Choice {
-    fn new(options: &'static [(&'static str, &'static str)]) -> Self {
-        Self {
-            options,
-            selected: 0,
-        }
-    }
-
-    pub fn value(&self) -> &'static str {
-        self.options[self.selected].0
-    }
-
-    pub fn help(&self) -> &'static str {
-        self.options[self.selected].1
-    }
-
-    fn step(&mut self, forward: bool) {
-        let n = self.options.len();
-        self.selected = (self.selected + if forward { 1 } else { n - 1 }) % n;
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    Objective,
-    Roe,
-    Profile,
-    Model,
-    Planner,
-    Mode,
-    Report,
-    Start,
-}
-
-impl Field {
-    pub const ALL: [Self; 8] = [
-        Self::Objective,
-        Self::Roe,
-        Self::Profile,
-        Self::Model,
-        Self::Planner,
-        Self::Mode,
-        Self::Report,
-        Self::Start,
-    ];
-
-    fn step(self, forward: bool) -> Self {
-        let last = Self::ALL.len() - 1;
-        let i = self as usize;
-        Self::ALL[if forward {
-            (i + 1).min(last)
-        } else {
-            i.saturating_sub(1)
-        }]
-    }
-}
-
-pub const DRY_RUN: &str = "dry run";
-
-pub struct Form {
-    pub focus: Field,
-    pub objective: Input,
-    pub roe: Input,
-    pub profile: Choice,
-    pub model: Input,
-    pub planner: Choice,
-    pub mode: Choice,
-    pub report: Input,
-}
-
-impl Form {
-    fn new(roe: String) -> Self {
-        Self {
-            focus: Field::Objective,
-            objective: Input::default(),
-            roe: Input::new(roe),
-            profile: Choice::new(&[
-                (
-                    "eco",
-                    "Cheapest model tier for recon, strongest for every other agent.",
-                ),
-                ("max", "Strongest model tier for every agent."),
-                ("test", "Cheapest model tier for every agent."),
-            ]),
-            model: Input::default(),
-            planner: Choice::new(&[
-                (
-                    "sequential",
-                    "Every permitted check runs, in a fixed order.",
-                ),
-                (
-                    "model",
-                    "The model picks the next phase and check from the permitted ones.",
-                ),
-            ]),
-            mode: Choice::new(&[
-                (
-                    DRY_RUN,
-                    "Checks and logs commands. Executes nothing and calls no model.",
-                ),
-                (
-                    "live",
-                    "Runs commands in the sandbox against the approved scope.",
-                ),
-            ]),
-            report: Input::new("report.md".into()),
-        }
-    }
-
-    pub fn input(&self, field: Field) -> Option<&Input> {
-        match field {
-            Field::Objective => Some(&self.objective),
-            Field::Roe => Some(&self.roe),
-            Field::Model => Some(&self.model),
-            Field::Report => Some(&self.report),
-            _ => None,
-        }
-    }
-
-    fn focused_input(&mut self) -> Option<&mut Input> {
-        match self.focus {
-            Field::Objective => Some(&mut self.objective),
-            Field::Roe => Some(&mut self.roe),
-            Field::Model => Some(&mut self.model),
-            Field::Report => Some(&mut self.report),
-            _ => None,
-        }
-    }
-
-    pub fn choice(&self, field: Field) -> Option<&Choice> {
-        match field {
-            Field::Profile => Some(&self.profile),
-            Field::Planner => Some(&self.planner),
-            Field::Mode => Some(&self.mode),
-            _ => None,
-        }
-    }
-
-    fn focused_choice(&mut self) -> Option<&mut Choice> {
-        match self.focus {
-            Field::Profile => Some(&mut self.profile),
-            Field::Planner => Some(&mut self.planner),
-            Field::Mode => Some(&mut self.mode),
-            _ => None,
-        }
-    }
-
-    /// The run these settings describe, or the field that still needs a value.
-    fn config(&self) -> Result<RunConfig, Field> {
-        let text = |field| {
-            let value = self.input(field).map_or("", Input::value).trim();
-            if value.is_empty() {
-                Err(field)
-            } else {
-                Ok(value.to_owned())
-            }
-        };
-        Ok(RunConfig {
-            objective: text(Field::Objective)?,
-            roe: text(Field::Roe)?,
-            profile: self.profile.value(),
-            model: self.model.value().trim().to_owned(),
-            planner: self.planner.value(),
-            dry_run: self.mode.value() == DRY_RUN,
-            report: text(Field::Report)?,
-        })
-    }
-}
-
-/// The run on screen.
-pub struct RunView {
+/// An engagement and the conversation about it.
+pub struct Chat {
     pub run: Run,
+    pub transcript: Transcript,
     pub dry_run: bool,
-    pub report: String,
     pub stopping: bool,
-    /// The operator did not confirm the scope.
-    pub declined: bool,
     started: Instant,
-    /// How long the run took, once it has ended.
+    /// How long the engagement took, once it is over.
     took: Option<Duration>,
-    /// Lines scrolled up from the end of the log. Zero follows new output.
+    /// Show each command and its output on the cards.
+    pub expanded: bool,
+    /// Lines scrolled up from the end. Zero follows new output.
     pub scroll: usize,
-    /// Height of the log and how far it can scroll, as last drawn.
+    /// Height of the conversation and how far it can scroll, as last drawn.
     pub page: usize,
     pub max_scroll: usize,
 }
 
-impl RunView {
+impl Chat {
     pub fn elapsed(&self) -> Duration {
         self.took.unwrap_or_else(|| self.started.elapsed())
+    }
+
+    /// The agents are still at work.
+    pub fn is_active(&self) -> bool {
+        self.took.is_none()
     }
 
     fn scroll_by(&mut self, lines: isize) {
@@ -213,12 +51,54 @@ impl RunView {
             .saturating_add_signed(lines)
             .min(self.max_scroll);
     }
-}
 
-pub enum Screen {
-    Home,
-    Setup,
-    Run(Box<RunView>),
+    fn poll(&mut self) -> std::io::Result<()> {
+        let had_ended = self.run.exit.is_some();
+        for event in self.run.poll()? {
+            if let engine::Event::Scope(scope) = &event {
+                self.dry_run = scope.dry_run; // NEMESIS_DRY_RUN can turn it on as well
+            }
+            self.transcript.apply(event);
+        }
+        if self.transcript.done && self.took.is_none() {
+            self.took = Some(self.started.elapsed());
+        }
+        if let Some(exit) = self.run.exit
+            && !had_ended
+        {
+            self.took.get_or_insert(self.started.elapsed());
+            self.transcript.close();
+            if !self.transcript.done {
+                let note = self.ending(exit.code());
+                self.transcript.entries.push(note);
+            }
+        }
+        Ok(())
+    }
+
+    /// Why the run ended without a report.
+    fn ending(&self, code: Option<i32>) -> Entry {
+        if self.transcript.declined() {
+            return Entry::Note("Cancelled. Nothing was run.".into(), false);
+        }
+        if self.stopping {
+            let text = "Stopped. Results are saved only when a run finishes, so there is no \
+                        report. Next time, /finish ends a run early and keeps its report.";
+            return Entry::Note(text.into(), false);
+        }
+        // The CLI prints the rules in a box first. Only what follows it is the reason.
+        let errors = &self.run.errors;
+        let after_box = errors
+            .iter()
+            .rposition(|l| l.starts_with('╰'))
+            .map_or(0, |i| i + 1);
+        let tail = &errors[after_box.max(errors.len().saturating_sub(12))..];
+        let code = code.map_or("a signal".into(), |c| format!("exit code {c}"));
+        Entry::Note(
+            format!("The run failed ({code}).\n{}", tail.join("\n")),
+            true,
+        )
+    }
 }
 
 /// What is known about the `nemesis` command.
@@ -228,15 +108,22 @@ pub enum Cli {
     Missing,
 }
 
+pub enum Screen {
+    Home,
+    Settings,
+    Chat(Box<Chat>),
+}
+
 pub struct App {
     nemesis: String,
-    /// When the UI came up, which the logo's animation runs from.
+    /// When the UI came up, which its animations run from.
     pub opened: Instant,
     pub cli: Cli,
     pub screen: Screen,
-    pub form: Form,
-    /// A problem to show the operator until the next key.
-    pub error: Option<String>,
+    pub settings: Settings,
+    pub prompt: Input,
+    /// Something to tell the operator until the next key, and whether it is a problem.
+    pub notice: Option<(String, bool)>,
     pub quit: bool,
 }
 
@@ -248,8 +135,9 @@ impl App {
             nemesis,
             opened: Instant::now(),
             screen: Screen::Home,
-            form: Form::new(roe),
-            error: None,
+            settings: Settings::new(roe),
+            prompt: Input::default(),
+            notice: None,
             quit: false,
         }
     }
@@ -261,13 +149,10 @@ impl App {
         {
             self.cli = Cli::Found(version);
         }
-        if let Screen::Run(view) = &mut self.screen {
-            if let Err(e) = view.run.poll() {
-                self.error = Some(format!("Lost track of the run: {e}"));
-            }
-            if view.run.exit.is_some() && view.took.is_none() {
-                view.took = Some(view.started.elapsed());
-            }
+        if let Screen::Chat(chat) = &mut self.screen
+            && let Err(e) = chat.poll()
+        {
+            self.notice = Some((format!("Lost track of the run: {e}"), true));
         }
     }
 
@@ -280,9 +165,11 @@ impl App {
     }
 
     fn on_paste(&mut self, text: &str) {
-        if matches!(self.screen, Screen::Setup)
-            && let Some(input) = self.form.focused_input()
-        {
+        let input = match self.screen {
+            Screen::Settings => self.settings.focused_input(),
+            _ => Some(&mut self.prompt),
+        };
+        if let Some(input) = input {
             for c in text.trim().chars() {
                 input.handle(InputRequest::InsertChar(if c.is_control() {
                     ' '
@@ -294,118 +181,161 @@ impl App {
     }
 
     fn on_key(&mut self, key: KeyEvent) {
-        self.error = None;
-        let ctrl_c =
-            key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
-        match &mut self.screen {
-            Screen::Run(view) if view.run.exit.is_none() => {
-                if let Err(e) = on_running_key(view, key, ctrl_c) {
-                    self.error = Some(format!("Could not reach the run: {e}"));
-                }
+        self.notice = None;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && key.code == KeyCode::Char('c') {
+            return self.on_ctrl_c();
+        }
+        if matches!(self.screen, Screen::Settings) {
+            if self.settings.on_key(key) {
+                self.screen = Screen::Home;
             }
-            _ if ctrl_c => self.quit = true,
-            Screen::Home => match key.code {
-                KeyCode::Enter => self.screen = Screen::Setup,
-                KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
+            return;
+        }
+        if let Screen::Chat(chat) = &mut self.screen {
+            let page = chat.page.max(1) as isize;
+            match key.code {
+                KeyCode::Char('o') if ctrl => return chat.expanded = !chat.expanded,
+                KeyCode::Up => return chat.scroll_by(1),
+                KeyCode::Down => return chat.scroll_by(-1),
+                KeyCode::PageUp => return chat.scroll_by(page),
+                KeyCode::PageDown => return chat.scroll_by(-page),
                 _ => {}
-            },
-            Screen::Setup => self.on_setup_key(key),
-            Screen::Run(view) => match key.code {
-                KeyCode::Enter | KeyCode::Esc => self.screen = Screen::Setup,
-                KeyCode::Char('q') => self.quit = true,
-                _ => scroll(view, key.code),
-            },
+            }
+            // A decision takes one key of its own, so that no message can be taken for one.
+            if chat.run.exit.is_none() && chat.transcript.question().is_some() {
+                let yes = match key.code {
+                    KeyCode::Char('y') if !ctrl => true,
+                    KeyCode::Char('n') if !ctrl => false,
+                    KeyCode::Esc => false,
+                    _ => return,
+                };
+                chat.transcript.answer(yes);
+                chat.scroll = 0;
+                let sent = chat.run.answer(yes);
+                return self.report(sent);
+            }
         }
-    }
-
-    fn on_setup_key(&mut self, key: KeyEvent) {
-        let form = &mut self.form;
         match key.code {
-            KeyCode::Esc => self.screen = Screen::Home,
-            KeyCode::Down | KeyCode::Tab => form.focus = form.focus.step(true),
-            KeyCode::Up | KeyCode::BackTab => form.focus = form.focus.step(false),
-            KeyCode::Enter if form.focus == Field::Start => self.start(),
-            KeyCode::Enter => form.focus = form.focus.step(true),
-            code => {
-                if let Some(choice) = form.focused_choice() {
-                    match code {
-                        KeyCode::Right | KeyCode::Char(' ') => choice.step(true),
-                        KeyCode::Left => choice.step(false),
-                        _ => {}
-                    }
-                } else if let Some(input) = form.focused_input() {
-                    input.handle_event(&Event::Key(key));
+            KeyCode::Enter => {
+                let text = self.prompt.value().trim().to_owned();
+                if !text.is_empty() {
+                    self.prompt.reset();
+                    self.submit(&text);
                 }
+            }
+            KeyCode::Tab if matches!(self.screen, Screen::Home) => self.screen = Screen::Settings,
+            KeyCode::Esc => self.prompt.reset(),
+            _ => {
+                self.prompt.handle_event(&Event::Key(key));
             }
         }
     }
 
-    fn start(&mut self) {
-        let config = match self.form.config() {
+    fn on_ctrl_c(&mut self) {
+        match &mut self.screen {
+            Screen::Chat(chat) if chat.is_active() => {
+                let sent = if chat.stopping {
+                    chat.run.kill()
+                } else {
+                    chat.run.interrupt()
+                };
+                chat.stopping = true;
+                self.report(sent);
+            }
+            _ => self.quit = true,
+        }
+    }
+
+    /// Takes what the operator typed: a command, an objective or a message.
+    fn submit(&mut self, text: &str) {
+        let active = matches!(&self.screen, Screen::Chat(chat) if chat.is_active());
+        match (text, &mut self.screen) {
+            ("/quit" | "/exit", _) if active => {
+                self.tell("The run is still going. Use /finish for a report, or Ctrl-C to stop.");
+            }
+            ("/quit" | "/exit", _) => self.quit = true,
+            ("/help", _) => self.tell(HELP),
+            ("/new" | "/settings", _) if active => {
+                self.tell("Not during a run. Use /finish for a report, or Ctrl-C to stop.");
+            }
+            ("/new", _) => self.screen = Screen::Home,
+            ("/settings", _) => self.screen = Screen::Settings,
+            ("/finish", Screen::Chat(chat)) if active => {
+                chat.transcript.note(
+                    "Finishing: the report comes after the check that is running now.".into(),
+                );
+                let sent = chat.run.finish();
+                self.report(sent);
+            }
+            ("/finish", _) => self.tell("There is no run to finish."),
+            (command, _) if command.starts_with('/') => {
+                self.tell(&format!(
+                    "There is no {command}. Type /help for the commands."
+                ));
+            }
+            (_, Screen::Chat(chat)) if chat.run.exit.is_none() => {
+                chat.transcript
+                    .entries
+                    .push(Entry::Operator(text.to_owned()));
+                chat.scroll = 0;
+                let sent = chat.run.say(text);
+                self.report(sent);
+            }
+            (_, Screen::Chat(_)) => self.tell("This run is over. Type /new for another one."),
+            _ => self.start(text),
+        }
+    }
+
+    fn start(&mut self, objective: &str) {
+        let config: RunConfig = match self.settings.config(objective) {
             Ok(config) => config,
-            Err(field) => {
-                self.form.focus = field;
-                self.error = Some("Fill in this field first.".into());
+            Err(problem) => {
+                self.notice = Some((problem.into(), true));
+                self.screen = Screen::Settings;
+                self.prompt = Input::new(objective.into());
                 return;
             }
         };
         match Run::start(&self.nemesis, &config) {
             Ok(run) => {
-                self.screen = Screen::Run(Box::new(RunView {
+                let mut transcript = Transcript::default();
+                transcript
+                    .entries
+                    .push(Entry::Operator(objective.to_owned()));
+                self.screen = Screen::Chat(Box::new(Chat {
                     run,
+                    transcript,
                     dry_run: config.dry_run,
-                    report: config.report,
                     stopping: false,
-                    declined: false,
                     started: Instant::now(),
                     took: None,
+                    expanded: false,
                     scroll: 0,
                     page: 0,
                     max_scroll: 0,
                 }));
             }
             Err(e) => {
-                self.error = Some(format!(
+                let text = format!(
                     "Could not start '{}': {e}. Activate the virtual environment Nemesis is \
                      installed in, or pass --nemesis.",
                     self.nemesis
-                ));
+                );
+                self.notice = Some((text, true));
+                self.prompt = Input::new(objective.into());
             }
         }
     }
-}
 
-fn on_running_key(view: &mut RunView, key: KeyEvent, ctrl_c: bool) -> std::io::Result<()> {
-    if ctrl_c {
-        if view.stopping {
-            return view.run.kill();
-        }
-        view.stopping = true;
-        return view.run.interrupt();
+    fn tell(&mut self, text: &str) {
+        self.notice = Some((text.to_owned(), false));
     }
-    match key.code {
-        KeyCode::Char('y') if view.run.awaiting_confirmation => view.run.answer(true),
-        KeyCode::Char('n') | KeyCode::Esc if view.run.awaiting_confirmation => {
-            view.declined = true;
-            view.run.answer(false)
-        }
-        code => {
-            scroll(view, code);
-            Ok(())
-        }
-    }
-}
 
-fn scroll(view: &mut RunView, code: KeyCode) {
-    let page = view.page.max(1) as isize;
-    match code {
-        KeyCode::Up => view.scroll_by(1),
-        KeyCode::Down => view.scroll_by(-1),
-        KeyCode::PageUp => view.scroll_by(page),
-        KeyCode::PageDown => view.scroll_by(-page),
-        KeyCode::Home => view.scroll = view.max_scroll,
-        KeyCode::End => view.scroll = 0,
-        _ => {}
+    fn report(&mut self, sent: std::io::Result<()>) {
+        if let Err(e) = sent {
+            self.notice = Some((format!("Could not reach the run: {e}"), true));
+        }
     }
 }
 
@@ -417,67 +347,108 @@ pub mod tests {
         app.on_event(&Event::Key(KeyEvent::from(code)));
     }
 
-    pub fn type_text(app: &mut App, text: &str) {
+    pub fn enter(app: &mut App, text: &str) {
         for c in text.chars() {
             press(app, KeyCode::Char(c));
         }
+        press(app, KeyCode::Enter);
     }
 
-    fn setup(nemesis: &str) -> App {
-        let mut app = App::new(nemesis.into(), "roe.yaml".into());
-        press(&mut app, KeyCode::Enter);
+    /// `true` stands in for the CLI: it accepts any options and ends at once.
+    pub fn app(nemesis: &str) -> App {
+        App::new(nemesis.into(), "roe.yaml".into())
+    }
+
+    /// A conversation at the question before the active checks.
+    #[cfg(unix)]
+    pub fn at_question() -> App {
+        let mut app = app("true"); // its exit goes unnoticed, as no test calls `tick`
+        enter(&mut app, "map the lab");
+        let Screen::Chat(chat) = &mut app.screen else {
+            panic!("no run was started")
+        };
+        chat.transcript = crate::transcript::tests::sample();
         app
     }
 
     #[test]
-    fn opens_on_the_logo_and_enter_leads_to_the_form() {
-        let mut app = App::new("nemesis".into(), "roe.yaml".into());
-        press(&mut app, KeyCode::Char('x'));
+    fn a_missing_cli_is_explained_and_the_objective_kept() {
+        let mut app = app("/no/such/nemesis");
+        enter(&mut app, "map the lab");
+        assert!(app.notice.as_ref().unwrap().0.contains("/no/such/nemesis"));
+        assert_eq!(app.prompt.value(), "map the lab");
         assert!(matches!(app.screen, Screen::Home));
-        press(&mut app, KeyCode::Enter);
-        assert!(matches!(app.screen, Screen::Setup));
+    }
+
+    #[test]
+    fn a_missing_scope_file_leads_to_the_settings() {
+        let mut app = App::new("true".into(), " ".into());
+        enter(&mut app, "map the lab");
+        assert!(matches!(app.screen, Screen::Settings) && app.notice.is_some());
+    }
+
+    #[test]
+    fn commands_are_not_sent_as_objectives() {
+        let mut app = app("/no/such/nemesis");
+        enter(&mut app, "/setings");
+        assert!(
+            app.notice
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("There is no /setings")
+        );
+        enter(&mut app, "/settings");
+        assert!(matches!(app.screen, Screen::Settings));
         press(&mut app, KeyCode::Esc);
         assert!(matches!(app.screen, Screen::Home));
-        press(&mut app, KeyCode::Char('q'));
+        enter(&mut app, "/quit");
         assert!(app.quit);
     }
 
     #[test]
-    fn a_run_is_dry_unless_the_operator_changes_it() {
-        let mut app = setup("nemesis");
-        type_text(&mut app, "웹 점검");
-        assert!(app.form.config().unwrap().dry_run);
-        app.form.focus = Field::Mode;
-        press(&mut app, KeyCode::Right);
-        let config = app.form.config().unwrap();
-        assert!(!config.dry_run);
-        assert_eq!(config.objective, "웹 점검");
-    }
-
-    #[test]
-    fn start_moves_to_the_field_that_is_missing() {
-        let mut app = setup("nemesis");
-        app.form.focus = Field::Start;
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(app.form.focus, Field::Objective);
-        assert!(app.error.is_some());
-        assert!(matches!(app.screen, Screen::Setup));
-    }
-
-    #[test]
-    fn a_missing_cli_is_explained() {
-        let mut app = setup("/no/such/nemesis");
-        type_text(&mut app, "x");
-        app.form.focus = Field::Start;
-        press(&mut app, KeyCode::Enter);
-        assert!(app.error.unwrap().contains("/no/such/nemesis"));
-    }
-
-    #[test]
     fn a_pasted_line_break_does_not_submit() {
-        let mut app = setup("nemesis");
+        let mut app = app("/no/such/nemesis");
         app.on_event(&Event::Paste("map\nthe tier\n".into()));
-        assert_eq!(app.form.objective.value(), "map the tier");
-        assert_eq!(app.form.focus, Field::Objective);
+        assert_eq!(app.prompt.value(), "map the tier");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_y_approves_and_other_keys_do_nothing() {
+        for (key, answer) in [
+            (KeyCode::Char('y'), Some(true)),
+            (KeyCode::Char('n'), Some(false)),
+            (KeyCode::Esc, Some(false)),
+            (KeyCode::Enter, None),
+            (KeyCode::Char('Y'), None),
+            (KeyCode::Char(' '), None),
+        ] {
+            let mut app = at_question();
+            press(&mut app, key);
+            let Screen::Chat(chat) = &app.screen else {
+                unreachable!()
+            };
+            let given = chat.transcript.entries.iter().find_map(|e| match e {
+                Entry::Question { answer, .. } => Some(*answer),
+                _ => None,
+            });
+            assert_eq!(given, Some(answer), "{key:?}");
+            assert_eq!(app.prompt.value(), "");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_cannot_be_left_behind_by_accident() {
+        let mut app = at_question();
+        press(&mut app, KeyCode::Char('n'));
+        for command in ["/quit", "/new", "/settings"] {
+            enter(&mut app, command);
+            assert!(
+                !app.quit && matches!(app.screen, Screen::Chat(_)),
+                "{command}"
+            );
+        }
     }
 }

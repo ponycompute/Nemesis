@@ -1,14 +1,14 @@
-//! Runs the `nemesis` CLI and collects what it prints.
+//! Runs the `nemesis` CLI and talks to it in JSON lines (see `nemesis.session`).
 
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::thread;
 
-/// How the CLI's authorization question ends. It prints no line break after it.
-const PROMPT_END: &str = "[y/N]:";
+use serde::Deserialize;
+use serde_json::json;
 
-/// What the operator asked for on the setup screen.
+/// What the operator asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunConfig {
     pub objective: String,
@@ -26,6 +26,7 @@ impl RunConfig {
     fn args(&self) -> Vec<String> {
         let mut args = vec![
             "run".to_owned(),
+            "--events".to_owned(),
             format!("--roe={}", self.roe),
             format!("--objective={}", self.objective),
             format!("--profile={}", self.profile),
@@ -46,44 +47,89 @@ pub fn version(program: &str) -> Option<String> {
         .stdin(Stdio::null())
         .output()
         .ok()?;
-    let text = printable(&output.stdout);
+    let text = String::from_utf8_lossy(&output.stdout);
     let version = text.trim().strip_prefix("nemesis ")?;
     output.status.success().then(|| version.to_owned())
 }
 
-enum Output {
-    Stdout(Vec<u8>),
-    Stderr(Vec<u8>),
+/// The approved Rules of Engagement and how the run was set up.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Scope {
+    pub engagement: String,
+    pub operator: String,
+    pub in_scope: Vec<String>,
+    pub out_of_scope: Vec<String>,
+    pub notes: String,
+    pub allow_exploitation: bool,
+    pub max_intrusiveness: u8,
+    pub model: String,
+    pub dry_run: bool,
 }
 
-/// Splits a byte stream into printable lines.
-#[derive(Default)]
-struct LineBuffer(Vec<u8>);
+/// What the CLI reports. Fields it may add later are ignored.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    Scope(Scope),
+    Confirm {
+        kind: String,
+        text: String,
+    },
+    AgentStarted {
+        agent: String,
+        reason: String,
+    },
+    AgentFinished {
+        agent: String,
+    },
+    Thinking {
+        agent: String,
+    },
+    CommandStarted {
+        agent: String,
+        tool: String,
+        target: String,
+        command: String,
+        reason: String,
+    },
+    CommandFinished {
+        agent: String,
+        tool: Option<String>,
+        target: String,
+        command: String,
+        outcome: String,
+        allowed: bool,
+        reason: String,
+        output: String,
+    },
+    Finding {
+        agent: String,
+        severity: String,
+        title: String,
+        target: String,
+    },
+    Message {
+        agent: String,
+        text: String,
+    },
+    Done {
+        report: String,
+        commands: usize,
+        blocked: usize,
+    },
+    #[serde(other)]
+    Unknown,
+}
 
-impl LineBuffer {
-    fn push(&mut self, bytes: &[u8]) -> Vec<String> {
-        self.0.extend_from_slice(bytes);
-        let Some(end) = self.0.iter().rposition(|&b| b == b'\n') else {
-            return Vec::new();
-        };
-        let rest = self.0.split_off(end + 1);
-        let complete = std::mem::replace(&mut self.0, rest);
-        complete[..end]
-            .split(|&b| b == b'\n')
-            .map(printable)
-            .collect()
-    }
-
-    fn take(&mut self) -> Option<String> {
-        let rest = std::mem::take(&mut self.0);
-        (!rest.is_empty()).then(|| printable(&rest))
-    }
+enum Output {
+    Event(Event),
+    Error(String),
 }
 
 /// Drops control characters, which could otherwise garble the screen.
-fn printable(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .replace('\t', "    ")
+pub fn printable(text: &str) -> String {
+    text.replace('\t', "    ")
         .chars()
         .filter(|c| !c.is_control())
         .collect()
@@ -94,11 +140,8 @@ pub struct Run {
     child: Child,
     stdin: Option<ChildStdin>,
     output: Receiver<Output>,
-    stdout: LineBuffer,
-    stderr: LineBuffer,
-    pub lines: Vec<String>,
-    /// The CLI has shown the scope and waits for the operator to confirm it.
-    pub awaiting_confirmation: bool,
+    /// What it wrote to stderr, which says why it failed if it did.
+    pub errors: Vec<String>,
     pub exit: Option<ExitStatus>,
 }
 
@@ -111,7 +154,9 @@ impl Run {
             .env("PYTHONIOENCODING", "utf-8")
             .env("NO_COLOR", "1")
             .env("TERM", "dumb")
-            .env("COLUMNS", "78")
+            // Attack mode's free shell has no per-command check, so this UI does not run it.
+            .env("NEMESIS_ATTACK_MODE", "false")
+            .env("COLUMNS", "1000") // no line breaks inside an error message
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -119,75 +164,63 @@ impl Run {
             command.env("NEMESIS_MODEL", &config.model);
         }
         let mut child = command.spawn()?;
-        let (sender, output) = channel();
-        forward(
-            child.stdout.take().expect("stdout is piped"),
-            sender.clone(),
-            Output::Stdout,
-        );
-        forward(
-            child.stderr.take().expect("stderr is piped"),
-            sender,
-            Output::Stderr,
-        );
+        let (sender, output) = sync_channel(1024);
+        let errors = sender.clone();
+        for_each_line(child.stdout.take().expect("stdout is piped"), move |line| {
+            let output = match serde_json::from_str(&line) {
+                Ok(event) => Output::Event(event),
+                Err(e) => Output::Error(format!("unreadable event ({e}): {}", printable(&line))),
+            };
+            sender.send(output).is_ok()
+        });
+        for_each_line(child.stderr.take().expect("stderr is piped"), move |line| {
+            errors.send(Output::Error(printable(&line))).is_ok()
+        });
         Ok(Self {
             stdin: child.stdin.take(),
             child,
             output,
-            stdout: LineBuffer::default(),
-            stderr: LineBuffer::default(),
-            lines: Vec::new(),
-            awaiting_confirmation: false,
+            errors: Vec::new(),
             exit: None,
         })
     }
 
-    /// Takes in new output and notices when the process has ended.
-    pub fn poll(&mut self) -> io::Result<()> {
-        if self.exit.is_some() {
-            return Ok(());
-        }
-        loop {
+    /// The events since the last call. Also notices when the process has ended.
+    pub fn poll(&mut self) -> io::Result<Vec<Event>> {
+        let mut events = Vec::new();
+        while self.exit.is_none() {
             match self.output.try_recv() {
-                Ok(Output::Stdout(bytes)) => self.lines.extend(self.stdout.push(&bytes)),
-                Ok(Output::Stderr(bytes)) => self.lines.extend(self.stderr.push(&bytes)),
+                Ok(Output::Event(event)) => events.push(event),
+                Ok(Output::Error(line)) => self.errors.push(line),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.exit = self.child.try_wait()?;
-                    if self.exit.is_some() {
-                        self.awaiting_confirmation = false;
-                        self.lines.extend(self.stdout.take());
-                        self.lines.extend(self.stderr.take());
-                    }
-                    return Ok(());
+                    break;
                 }
             }
         }
-        // `stdin` is gone once the question has been answered.
-        if self.stdin.is_some()
-            && String::from_utf8_lossy(&self.stdout.0)
-                .trim_end()
-                .ends_with(PROMPT_END)
-        {
-            self.awaiting_confirmation = true;
-        }
-        Ok(())
+        Ok(events)
     }
 
-    /// Passes the operator's answer on to the CLI, which decides what it means.
-    pub fn answer(&mut self, authorized: bool) -> io::Result<()> {
-        self.awaiting_confirmation = false;
-        let Some(mut stdin) = self.stdin.take() else {
-            return Ok(());
-        };
-        if let Some(question) = self.stdout.take() {
-            self.lines.push(format!(
-                "{} {}",
-                question.trim_end(),
-                if authorized { "y" } else { "n" }
-            ));
+    /// Passes the operator's decision on to the CLI, which acts on it.
+    pub fn answer(&mut self, yes: bool) -> io::Result<()> {
+        self.send(&json!({"type": "answer", "yes": yes}))
+    }
+
+    pub fn say(&mut self, text: &str) -> io::Result<()> {
+        self.send(&json!({"type": "message", "text": text}))
+    }
+
+    /// Asks for the report now, without the remaining checks.
+    pub fn finish(&mut self) -> io::Result<()> {
+        self.send(&json!({"type": "finish"}))
+    }
+
+    fn send(&mut self, message: &serde_json::Value) -> io::Result<()> {
+        match &mut self.stdin {
+            Some(stdin) => writeln!(stdin, "{message}"),
+            None => Ok(()),
         }
-        stdin.write_all(if authorized { b"y\n" } else { b"n\n" })
     }
 
     /// Asks the CLI to stop, as Ctrl-C does, so that it closes the sandbox's firewall.
@@ -221,30 +254,25 @@ impl Drop for Run {
     }
 }
 
-fn forward(mut from: impl Read + Send + 'static, to: Sender<Output>, wrap: fn(Vec<u8>) -> Output) {
+/// Calls `each` with every line on a thread of its own, until it returns false.
+fn for_each_line(from: impl Read + Send + 'static, each: impl Fn(String) -> bool + Send + 'static) {
     thread::spawn(move || {
-        let mut buffer = [0; 4096];
-        loop {
-            match from.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(n) => {
-                    if to.send(wrap(buffer[..n].to_vec())).is_err() {
-                        break;
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => break,
+        let mut from = BufReader::new(from);
+        let mut line = Vec::new();
+        while matches!(from.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+            if !each(String::from_utf8_lossy(&line).trim_end().to_owned()) {
+                break;
             }
+            line.clear();
         }
     });
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
-    pub fn config() -> RunConfig {
+    fn config() -> RunConfig {
         RunConfig {
             objective: "--map the web tier".into(),
             roe: "roe.yaml".into(),
@@ -271,13 +299,20 @@ pub mod tests {
     }
 
     #[test]
-    fn splits_output_into_printable_lines() {
-        let mut buffer = LineBuffer::default();
-        let text = "로고\u{1b}[2J\nnext".as_bytes();
-        assert!(buffer.push(&text[..2]).is_empty()); // ends inside a character
-        assert_eq!(buffer.push(&text[2..]), ["로고[2J"]);
-        assert_eq!(buffer.take().as_deref(), Some("next"));
-        assert_eq!(buffer.take(), None);
+    fn events_may_gain_types_and_fields() {
+        let parse = |line| serde_json::from_str::<Event>(line).unwrap();
+        assert_eq!(parse(r#"{"type": "telemetry", "x": 1}"#), Event::Unknown);
+        assert_eq!(
+            parse(r#"{"type": "thinking", "agent": "recon", "x": 1}"#),
+            Event::Thinking {
+                agent: "recon".into()
+            }
+        );
+    }
+
+    #[test]
+    fn control_characters_are_dropped() {
+        assert_eq!(printable("로고\u{1b}[2J\tx"), "로고[2J    x");
     }
 
     #[cfg(unix)]
@@ -285,19 +320,36 @@ pub mod tests {
         use super::*;
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant};
         use tempfile::TempDir;
 
-        pub fn wait(run: &mut Run, done: impl Fn(&Run) -> bool) {
+        /// Collects events until `done`, answering each question with `answer`.
+        fn follow(
+            run: &mut Run,
+            answer: bool,
+            done: impl Fn(&Run, &[Event]) -> bool,
+        ) -> Vec<Event> {
             let start = Instant::now();
-            while !done(run) {
+            let mut seen = Vec::new();
+            while !done(run, &seen) {
                 assert!(
                     start.elapsed() < Duration::from_secs(60),
-                    "timed out: {:?}",
-                    run.lines
+                    "{seen:?} {:?}",
+                    run.errors
                 );
-                run.poll().unwrap();
+                for event in run.poll().unwrap() {
+                    if matches!(event, Event::Confirm { .. }) {
+                        run.answer(answer).unwrap();
+                    }
+                    seen.push(event);
+                }
                 thread::sleep(Duration::from_millis(10));
             }
+            seen
+        }
+
+        fn ended(run: &Run, _: &[Event]) -> bool {
+            run.exit.is_some()
         }
 
         /// Starts a stand-in for the CLI. Retries while another test's fork still holds
@@ -314,20 +366,28 @@ pub mod tests {
             }
         }
 
-        const ASK: &str = r#"echo scope; printf 'I am authorized [y/N]: '; read a; echo "got $a""#;
+        #[test]
+        fn passes_answers_and_messages_on() {
+            let dir = TempDir::new().unwrap();
+            let mut run = start(&dir, "head -n 2 >&2");
+            run.answer(true).unwrap();
+            run.say("a \"quoted\"\nline").unwrap();
+            follow(&mut run, true, ended);
+            assert_eq!(
+                run.errors,
+                [
+                    r#"{"type":"answer","yes":true}"#,
+                    r#"{"text":"a \"quoted\"\nline","type":"message"}"#
+                ]
+            );
+        }
 
         #[test]
-        fn waits_for_the_operator_and_passes_the_answer_on() {
-            for (authorized, answer) in [(true, "got y"), (false, "got n")] {
-                let dir = TempDir::new().unwrap();
-                let mut run = start(&dir, ASK);
-                wait(&mut run, |r| r.awaiting_confirmation);
-                assert_eq!(run.lines, ["scope"]);
-                run.answer(authorized).unwrap();
-                wait(&mut run, |r| r.exit.is_some());
-                assert_eq!(run.lines.last().unwrap(), answer);
-                assert!(!run.awaiting_confirmation);
-            }
+        fn never_starts_attack_mode() {
+            let dir = TempDir::new().unwrap();
+            let mut run = start(&dir, "echo \"$NEMESIS_ATTACK_MODE $*\" >&2");
+            follow(&mut run, true, ended);
+            assert!(run.errors[0].starts_with("false run") && !run.errors[0].contains("--attack"));
         }
 
         #[test]
@@ -335,30 +395,24 @@ pub mod tests {
             let dir = TempDir::new().unwrap();
             let mut run = start(
                 &dir,
-                "trap 'echo closed firewall; exit 130' INT; echo ready; while :; do sleep 0.05; done",
+                "trap 'echo closed firewall >&2; exit 130' INT; echo ready >&2\n\
+                 while :; do sleep 0.05; done",
             );
-            wait(&mut run, |r| !r.lines.is_empty());
+            follow(&mut run, true, |r, _| !r.errors.is_empty());
             run.interrupt().unwrap();
-            wait(&mut run, |r| r.exit.is_some());
-            assert_eq!(run.lines, ["ready", "closed firewall"]);
+            follow(&mut run, true, ended);
+            assert_eq!(run.errors, ["ready", "closed firewall"]);
             assert_eq!(run.exit.unwrap().code(), Some(130));
         }
 
-        #[test]
-        fn shows_errors_from_the_cli() {
-            let dir = TempDir::new().unwrap();
-            let mut run = start(&dir, "echo 'bad option' >&2; exit 2");
-            wait(&mut run, |r| r.exit.is_some());
-            assert_eq!(run.lines, ["bad option"]);
-            assert_eq!(run.exit.unwrap().code(), Some(2));
-        }
-
-        /// Fails if the CLI changes its options or its question. Needs Nemesis installed:
-        /// `NEMESIS_BIN=nemesis cargo test -- --ignored`
+        /// Fails if the CLI and the UI no longer agree on options or events. Needs Nemesis
+        /// installed: `NEMESIS_BIN=nemesis cargo test -- --include-ignored`
         #[test]
         #[ignore = "needs the nemesis CLI"]
         fn drives_the_real_cli() {
             let program = std::env::var("NEMESIS_BIN").expect("NEMESIS_BIN is set");
+            assert!(version(&program).is_some());
+            assert!(version("/no/such/nemesis").is_none());
             let dir = TempDir::new().unwrap();
             let report = dir.path().join("report.md");
             let config = RunConfig {
@@ -367,27 +421,40 @@ pub mod tests {
                 ..config()
             };
 
-            assert!(version(&program).is_some());
-            assert!(version("/no/such/nemesis").is_none());
-
             let mut run = Run::start(&program, &config).unwrap();
-            wait(&mut run, |r| r.awaiting_confirmation || r.exit.is_some());
+            let events = follow(&mut run, false, ended);
             assert!(
-                run.lines.iter().any(|l| l.contains("203.0.113.0/24")),
-                "{:?}",
-                run.lines
+                matches!(&events[0], Event::Scope(s) if s.in_scope.len() == 2),
+                "{events:?}"
             );
-            run.answer(false).unwrap();
-            wait(&mut run, |r| r.exit.is_some());
+            assert_eq!(events.len(), 2, "{events:?}");
             assert_eq!(run.exit.unwrap().code(), Some(1));
             assert!(!report.exists());
 
             let mut run = Run::start(&program, &config).unwrap();
-            wait(&mut run, |r| r.awaiting_confirmation || r.exit.is_some());
-            run.answer(true).unwrap();
-            wait(&mut run, |r| r.exit.is_some());
-            assert!(run.exit.unwrap().success(), "{:?}", run.lines);
+            let is_done = |e: &Event| matches!(e, Event::Done { .. });
+            let events = follow(&mut run, true, |r, seen| {
+                r.exit.is_some() || seen.iter().any(is_done)
+            });
+            assert!(events.iter().any(is_done), "{events:?} {:?}", run.errors);
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, Event::CommandFinished { .. }))
+            );
+            assert!(!events.contains(&Event::Unknown));
+            assert!(
+                !run.errors.iter().any(|e| e.contains("unreadable event")),
+                "{:?}",
+                run.errors
+            );
             assert!(report.exists());
+
+            run.say("what did you find?").unwrap();
+            follow(&mut run, true, |_, seen| {
+                seen.iter()
+                    .any(|e| matches!(e, Event::Message { agent, .. } if agent == "orchestrator"))
+            });
         }
     }
 }
