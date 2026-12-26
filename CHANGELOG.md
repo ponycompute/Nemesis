@@ -33,6 +33,8 @@ released yet.
   `nemesis` CLI, so all safety gates apply.
 - `NEMESIS_API_BASE` and `NEMESIS_API_KEY` send model calls to any OpenAI-compatible
   endpoint, such as a local model server, a gateway or a subscription proxy.
+- `nemesis chatgpt login` and `NEMESIS_CHATGPT` run model calls on your ChatGPT plan through
+  OpenAI's official sign-in for open-source apps (preview).
 - `nemesis run --events` reports a run live as JSON lines and lets the operator answer
   questions, send messages and ask for the report early. It asks again before active
   vulnerability checks.

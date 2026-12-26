@@ -19,6 +19,7 @@ scope at every layer.
 | `nemesis.config` | Settings and per-role model profiles (`eco` / `max` / `test`). |
 | `nemesis.state` | The `EngagementState` threaded through the graph: findings, command audit log, context. |
 | `nemesis.llm` | Provider-agnostic model calls via LiteLLM; `EchoLLM` for offline/dry-run. |
+| `nemesis.chatgpt` | Optional sign-in with ChatGPT, token storage, and model calls on that plan. |
 | `nemesis.tools.sandbox` | The only place that executes commands; scope-checks, gates + audits catalog commands and opt-in free shells. |
 | `nemesis.tools.egress` | Limits the sandbox's network to the current command's in-scope addresses, or the whole approved scope for a free-shell command. |
 | `nemesis.tools.registry` | The tool catalog: tools with an **intensity grade**, filtered by RoE. |
@@ -500,6 +501,9 @@ that it relies on fails there.
   for every role, or edit `config.MODEL_PROFILES` for a choice per role. For any
   OpenAI-compatible endpoint, set `NEMESIS_API_BASE` as well. Provider keys such as
   `OPENAI_API_KEY` are never sent there, only `NEMESIS_API_KEY`.
+  `NEMESIS_CHATGPT` sends the calls to OpenAI on the operator's ChatGPT plan instead
+  (`chatgpt.py`), without LiteLLM. It uses only OpenAI's documented sign-in for
+  open-source apps, and its hosts are fixed in the code.
 
 ## Roadmap
 

@@ -153,13 +153,14 @@ cp .env.example .env            # add your model provider key(s)
 
 ## Choosing a model
 
-By default Nemesis calls Anthropic with your `ANTHROPIC_API_KEY`. There are three ways to
+By default Nemesis calls Anthropic with your `ANTHROPIC_API_KEY`. There are four ways to
 change that, all through the environment or `.env`:
 
 | To use | Set |
 |--------|-----|
 | Another provider | `NEMESIS_MODEL` to a [LiteLLM name](https://docs.litellm.ai/docs/providers), plus that provider's key |
 | Any OpenAI-compatible endpoint | `NEMESIS_API_BASE`, `NEMESIS_MODEL` as that endpoint names it, and `NEMESIS_API_KEY` if it needs one |
+| Your ChatGPT plan (preview) | `NEMESIS_CHATGPT=true` and `NEMESIS_MODEL`, after [signing in](#chatgpt-plan) |
 | The coding agent you already have | Nothing: let it drive Nemesis over [MCP](#mcp-server-drive-nemesis-from-claude-code--codex) |
 
 The endpoint can be a local model server, a company gateway or a proxy for a subscription.
@@ -172,14 +173,40 @@ export NEMESIS_MODEL=Hermes-4-405B
 nemesis run --roe roe.yaml --objective "Map the staging web tier"
 ```
 
-**Before you connect a subscription:**
+### ChatGPT plan
+
+Nemesis supports OpenAI's own
+[Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for
+open-source apps, which is in preview. Model calls then count against your plan's usage
+instead of an API key.
+
+```bash
+nemesis chatgpt login     # opens your browser, where you allow the use of your plan
+nemesis chatgpt models    # the models your account can use
+export NEMESIS_CHATGPT=true
+export NEMESIS_MODEL=...  # one of them
+nemesis run --roe roe.yaml --objective "Map the staging web tier"
+```
+
+- On a remote machine, pass `--port 8765` to `login`, forward that port with
+  `ssh -L 8765:127.0.0.1:8765`, and open the printed address in your own browser.
+- The tokens are stored in `~/.config/nemesis/chatgpt.json`, readable by you only, and are
+  sent only to OpenAI. `nemesis chatgpt logout` revokes and deletes them.
+- See and limit what Nemesis uses in [ChatGPT's settings](https://chatgpt.com/settings/usage).
+  When the limit is reached, a run continues without the model's analysis.
+- OpenAI decides which plans and workspaces may do this, and its usage policies apply to
+  security testing as well.
+
+### Before you connect a subscription
+
+
 
 - Check that its terms allow use from other tools. Breaking them can cost you the account.
   Anthropic, for one, [does not permit](https://code.claude.com/docs/en/legal-and-compliance)
   third-party tools to run on Claude Free, Pro or Max plan credentials: use an API key, or
   run Claude Code itself with the Nemesis MCP server.
-- Nemesis has no subscription login and does not read other tools' credentials. The proxy
-  is yours to choose and run.
+- The ChatGPT sign-in above is the only subscription login in Nemesis. It never reads other
+  tools' credentials. Any proxy is yours to choose and run.
 - The endpoint sees your targets and tool output. Use one that your engagement allows.
 
 Over MCP, your agent picks the objective and reads the report. The agents inside Nemesis

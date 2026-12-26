@@ -64,6 +64,8 @@ pub struct Scope {
     pub allow_exploitation: bool,
     pub max_intrusiveness: u8,
     pub model: String,
+    /// Model calls use the operator's ChatGPT plan.
+    pub chatgpt: bool,
     pub dry_run: bool,
 }
 

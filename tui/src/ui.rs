@@ -162,22 +162,21 @@ fn label(app: &App) -> Line<'static> {
     } else {
         model
     };
-    let (model, dry_run) = match &app.screen {
+    let (model, plan, dry_run) = match &app.screen {
         Screen::Chat(chat) => {
-            let model = chat
-                .transcript
-                .scope
-                .as_ref()
-                .map(|scope| scope.model.trim());
+            let scope = chat.transcript.scope.as_ref();
+            let model = scope.map(|scope| scope.model.trim());
             (
                 model.filter(|m| !m.is_empty()).unwrap_or(configured),
+                scope.is_some_and(|scope| scope.chatgpt) && !chat.dry_run,
                 chat.dry_run,
             )
         }
-        _ => (configured, app.settings.mode.value() == DRY_RUN),
+        _ => (configured, false, app.settings.mode.value() == DRY_RUN),
     };
+    let plan = if plan { "Using ChatGPT plan · " } else { "" };
     Line::from(vec![
-        format!(" {} · ", printable(model)).dim(),
+        format!(" {} · {plan}", printable(model)).dim(),
         mode(dry_run),
         " ".into(),
     ])

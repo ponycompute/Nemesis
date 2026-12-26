@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import webbrowser
 
 import typer
 from rich.console import Console
@@ -20,6 +21,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
+from . import chatgpt
 from .benchmark import (
     BenchmarkError,
     load_benchmarks,
@@ -153,6 +155,16 @@ def run(
         )
     if settings.dry_run:
         console.print("[cyan]Dry-run: commands will be logged, not executed.[/cyan]")
+    elif settings.chatgpt:
+        try:  # otherwise every model call would fail, one by one
+            chatgpt.require_plan()
+        except chatgpt.ChatGPTError as exc:
+            console.print(f"[red]Cannot use ChatGPT:[/red] {exc}")
+            raise typer.Exit(2) from exc
+        console.print(
+            f"Using ChatGPT plan ({settings.model}). Manage usage: {chatgpt.USAGE_URL}",
+            markup=False,
+        )
     elif settings.api_base:
         console.print(f"Model calls go to {settings.api_base} ({settings.model}).", markup=False)
 
@@ -164,7 +176,7 @@ def run(
             allow_exploitation=r.allow_exploitation, max_intrusiveness=r.max_intrusiveness,
             objective=objective, dry_run=settings.dry_run,
             planner=settings.planner, attack_mode=settings.attack_mode,
-            model=settings.model_for("orchestrator"),
+            model=settings.model_for("orchestrator"), chatgpt=settings.chatgpt,
         )
         confirmed = session.confirm("authorization", question)
     else:
@@ -387,6 +399,75 @@ def benchmark_xbow(
         f"{summary['total']} (accuracy {summary['accuracy']:.1%}), "
         f"{summary['errors']} error(s). Results: [bold]{out}[/bold]"
     )
+
+
+chatgpt_app = typer.Typer(help="Use your ChatGPT plan for model calls (preview).")
+app.add_typer(chatgpt_app, name="chatgpt")
+
+
+def _chatgpt(action, *args, **kwargs):
+    try:
+        return action(*args, **kwargs)
+    except chatgpt.ChatGPTError as exc:
+        console.print(f"ChatGPT: {exc}", style="red", markup=False)
+        raise typer.Exit(1) from exc
+
+
+@chatgpt_app.command("login")
+def chatgpt_login(
+    new_account: bool = typer.Option(
+        False, "--new-account", help="Use another ChatGPT account or workspace."
+    ),
+    port: int = typer.Option(
+        0, min=0, max=65535, help="Local port for the browser's answer. Default: any free one."
+    ),
+):
+    """Continue with ChatGPT: sign in through your browser."""
+    def show(url: str) -> None:
+        console.print("Continue with ChatGPT in your browser. If it does not open, go to:")
+        typer.echo(url)  # in one piece, or it could not be copied
+        webbrowser.open(url)
+
+    signed_in = _chatgpt(chatgpt.login, show, new_account=new_account, port=port)
+    console.print(f"Signed in as {signed_in['email']}.", markup=False)
+    if not signed_in["plan"]:
+        console.print(
+            "[yellow]You did not allow Nemesis to use your ChatGPT plan.[/yellow] "
+            "Run this again to allow it, or keep using an API key."
+        )
+        raise typer.Exit(1)
+    console.print(f"Manage usage: {chatgpt.USAGE_URL}")
+    console.print(
+        "To run model calls on your ChatGPT plan, set NEMESIS_CHATGPT=true and NEMESIS_MODEL "
+        "to one of the models that 'nemesis chatgpt models' lists."
+    )
+
+
+@chatgpt_app.command("models")
+def chatgpt_models():
+    """List the models that your ChatGPT account can use."""
+    for model in _chatgpt(chatgpt.models):
+        console.print(f"{model['slug']}  ({model['display_name']})", markup=False)
+
+
+@chatgpt_app.command("status")
+def chatgpt_status():
+    """Show which ChatGPT account is signed in."""
+    signed_in = _chatgpt(chatgpt.require_plan)
+    console.print(f"Signed in as {signed_in['email']}.", markup=False)
+    console.print(f"Manage usage: {chatgpt.USAGE_URL}")
+
+
+@chatgpt_app.command("logout")
+def chatgpt_logout():
+    """Sign out and delete the stored tokens."""
+    if _chatgpt(chatgpt.logout):
+        console.print("Signed out.")
+    else:
+        console.print(
+            "[yellow]The tokens were deleted here, but OpenAI did not confirm that they are "
+            "revoked.[/yellow] Disconnect Nemesis in ChatGPT's settings to be sure."
+        )
 
 
 mcp_app = typer.Typer(help="Run Nemesis as an MCP server for MCP clients.")
