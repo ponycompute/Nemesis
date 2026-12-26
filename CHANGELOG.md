@@ -8,6 +8,7 @@ released yet.
 
 ### Added
 
+- The Nemesis logo in the terminal for `nemesis` and `nemesis run`.
 - Autonomous engagement engine with recon, exploit, post-exploit and reporter
   agents, plus an equivalent LangGraph `StateGraph` (#1).
 - Model-driven planner that picks phases and individual checks (#2, #10).

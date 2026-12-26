@@ -18,6 +18,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from . import banner
 from .config import Profile, load_settings
 from .export import EngagementRecord, ExportError, renderer_for
 from .graph import Engine
@@ -28,6 +29,14 @@ app = typer.Typer(add_completion=False, help="Nemesis — authorized red-team ag
 scope_app = typer.Typer(help="Inspect and validate the engagement scope.")
 app.add_typer(scope_app, name="scope")
 console = Console()
+
+
+@app.callback(invoke_without_command=True)
+def main(ctx: typer.Context):
+    """Nemesis — authorized red-team agent framework."""
+    if ctx.invoked_subcommand is None:
+        banner.show(console)
+        typer.echo(ctx.get_help())
 
 
 def _load_roe(path: str) -> RulesOfEngagement:
@@ -79,6 +88,7 @@ def run(
 ):
     """Run an autonomous engagement within the approved scope."""
     r = _load_roe(roe)
+    banner.show(console)
     console.print(Panel(r.summary(), title="Rules of Engagement"))
 
     if not yes:
