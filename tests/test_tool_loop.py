@@ -174,6 +174,8 @@ FFUF = ":: Progress: [4614/4614] :: Job [1/1] :: 0 req/sec :: Duration: [0:00:00
     ("sslscan h", "ERROR: Could not open a connection to host h (h) on port 443 (connect: x)."),
     ("nikto -h h", "- Nikto v2.1.5\n+ No web server found on h:80\n+ 0 host(s) tested"),
     ("ffuf -u http://h/FUZZ", FFUF.format(4614)),
+    # ffuf 2.3, in Kali, prints its progress without separators when piped.
+    ("ffuf -u http://h/FUZZ", FFUF.format(4375).replace("[4614/", "[4415/") + FFUF.format(4614)),
     ("nmap -sn h", "Nmap done: 1 IP address (0 hosts up) scanned in 3.02 seconds"),
 ])
 def test_tool_that_could_not_connect_is_not_reported_as_completed(monkeypatch, command, output):
