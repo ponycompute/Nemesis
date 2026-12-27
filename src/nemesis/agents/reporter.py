@@ -98,9 +98,11 @@ class ReporterAgent(Agent):
         # Attack timeline — ordered by time, tying each tool use to a moment.
         # This is the replayable record the audit report is built on.
         timeline = "\n".join(
-            f"- {c.created_at} · {_status(c)} · {c.agent}/{_tool(c)} → "
-            f"{c.target or '(no target)'}" + _result(c) + (f"  [{c.reason}]" if c.reason else "")
-            for c in sorted(commands, key=lambda x: x.created_at)
+            f"- {c.when} · {_status(c)} · {c.agent}/{_tool(c)} → "
+            f"{c.target or '(no target)'}" + _result(c)
+            + (f"  — finished {c.created_at}" if c.started_at else "")
+            + (f"  [{c.reason}]" if c.reason else "")
+            for c in sorted(commands, key=lambda x: x.when)
         ) or "No actions recorded."
 
         report = (
@@ -114,7 +116,9 @@ class ReporterAgent(Agent):
             f"{checked}"
             f"{quoted(narrative)}\n\n"
             f"## Findings\n\n{finding_lines}\n\n"
-            f"## Attack timeline\n\n{timeline}\n\n"
+            f"## Attack timeline\n\n"
+            f"_Each line opens with the time the command started, or was refused or logged "
+            f"without running. The HTML and CSV timelines use the same times._\n\n{timeline}\n\n"
             f"## Command audit log\n\n"
             f"Commands executed: {executed} · blocked: {blocked}\n\n"
             f"{audit}\n"

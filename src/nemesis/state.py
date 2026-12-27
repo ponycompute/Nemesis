@@ -108,6 +108,11 @@ class CommandRecord(BaseModel):
         return self.full_output or self.output
 
     @property
+    def when(self) -> str:
+        """The command's place in a timeline: its start, or when it was refused."""
+        return self.started_at or self.created_at
+
+    @property
     def outcome(self) -> str:
         """What actually happened, in a few words."""
         if not self.allowed:
@@ -126,6 +131,13 @@ class SkippedCheck(BaseModel):
 
     tool: str
     target: str
+
+
+class Decision(BaseModel):
+    """The operator's answer about a check they asked for during the run."""
+
+    phase: str
+    approved: bool
 
 
 class LogConflict(BaseModel):

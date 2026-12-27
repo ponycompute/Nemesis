@@ -33,6 +33,7 @@ from ..llm import LLM, describe_error, json_object, make_llm
 from ..roe import RulesOfEngagement
 from ..state import CommandRecord, EngagementState
 from ..tools.registry import Tool
+from .base import MAX_OFFERED
 
 # The ordered phases and the context flag that marks each one complete.
 DEFAULT_PHASES: list[tuple[str, str]] = [
@@ -61,7 +62,6 @@ def _remaining_phases(state: EngagementState, phases: list[tuple[str, str]]) -> 
 
 
 # How much a model is shown when it picks a check.
-_MAX_OFFERED = 60
 _MAX_RESULTS = 6
 _MAX_OUTPUT = 1500
 # Tool output shown when it picks a phase, shared between every command so far.
@@ -215,7 +215,7 @@ class ModelPlanner(Planner):
     def choose_action(
         self, state: EngagementState, phase: str, actions: list[Action]
     ) -> Action | None:
-        offered = actions[:_MAX_OFFERED]
+        offered = actions[:MAX_OFFERED]
         self.reason = ""
         try:
             raw = self.llm.complete(self._action_system(), [{

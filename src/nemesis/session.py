@@ -13,8 +13,8 @@ fields it does not know:
 
 ==================  ==================================================================
 ``scope``           The approved RoE and the settings. Always first.
-``confirm``         A question the run waits on. ``kind`` is ``authorization`` or
-                    ``exploitation``.
+``confirm``         A question the run waits on. ``kind`` is ``authorization``,
+                    ``exploitation``, or ``checks`` for checks the operator asked for.
 ``agent_started``   ``agent`` begins its phase. ``reason`` is the planner's, if any.
 ``thinking``        ``agent`` waits for its model.
 ``command_started`` A command that passed the intensity gate goes to the scope gate.

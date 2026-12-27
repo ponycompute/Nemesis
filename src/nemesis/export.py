@@ -94,11 +94,7 @@ class EngagementRecord(BaseModel):
 
     def timeline(self) -> list[CommandRecord]:
         """Every command in the order it was started, or refused."""
-        return sorted(self.commands, key=_when)
-
-
-def _when(c: CommandRecord) -> str:
-    return c.started_at or c.created_at
+        return sorted(self.commands, key=lambda c: c.when)
 
 
 def _evidence_counts(c: CommandRecord) -> tuple[int, int]:
@@ -130,7 +126,7 @@ def render_timeline_csv(record: EngagementRecord) -> str:
             desc = "Command not executed" if c.allowed else "Command blocked"
         confirmed, suspected = _evidence_counts(c)
         writer.writerow([_cell(v) for v in (
-            _when(c), desc, f"{c.agent}/{c.tool or 'adhoc'}: {c.command} ({c.outcome})",
+            c.when, desc, f"{c.agent}/{c.tool or 'adhoc'}: {c.command} ({c.outcome})",
             c.created_at if c.executed else "", c.agent, c.tool, c.intensity, c.target,
             c.command, c.outcome, c.exit_code, confirmed, suspected, c.reason,
         )])
@@ -276,8 +272,8 @@ def _took(c: CommandRecord) -> str:
 def _timeline_rows(record: EngagementRecord) -> str:
     rows, day = [], ""
     for c in record.timeline():
-        when = _utc(_when(c))
-        date, time = when.strftime("%Y-%m-%d %H:%M:%S").split() if when else ("", _when(c))
+        when = _utc(c.when)
+        date, time = when.strftime("%Y-%m-%d %H:%M:%S").split() if when else ("", c.when)
         if date != day:
             day = date
             rows.append(f'<tr><th colspan="5">{escape(date)}</th></tr>')

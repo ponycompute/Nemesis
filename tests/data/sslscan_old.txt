@@ -1,0 +1,59 @@
+Version: 2.1.2
+OpenSSL 3.0.13 30 Jan 2024
+
+Connected to 127.0.0.1
+
+Testing SSL server 127.0.0.1 on port 8451 using SNI name 127.0.0.1
+
+  SSL/TLS Protocols:
+SSLv2     enabled
+SSLv3     enabled
+TLSv1.0   enabled
+TLSv1.1   enabled
+TLSv1.2   enabled
+TLSv1.3   disabled
+
+  TLS Fallback SCSV:
+Server does not support TLS Fallback SCSV
+
+  TLS renegotiation:
+Secure session renegotiation supported
+
+  TLS Compression:
+OpenSSL version does not support compression
+Rebuild with zlib1g-dev package for zlib support
+
+  Heartbleed:
+TLSv1.2 not vulnerable to heartbleed
+TLSv1.1 vulnerable to heartbleed
+TLSv1.0 not vulnerable to heartbleed
+
+  Supported Server Cipher(s):
+Preferred TLSv1.2  128 bits  AES128-SHA                   
+Accepted  TLSv1.2  0 bits    NULL-SHA                     
+Accepted  TLSv1.2  128 bits  ADH-AES128-SHA                DHE 512 bits
+Accepted  TLSv1.2  128 bits  TLS_RSA_WITH_RC4_128_SHA     
+Accepted  TLSv1.2  112 bits  TLS_RSA_WITH_3DES_EDE_CBC_SHA
+Accepted  TLSv1.2  40 bits   TLS_RSA_EXPORT_WITH_RC4_40_MD5
+Preferred TLSv1.1  128 bits  AES128-SHA                   
+Accepted  TLSv1.1  0 bits    NULL-SHA                     
+Accepted  TLSv1.1  128 bits  ADH-AES128-SHA                DHE 512 bits
+Accepted  TLSv1.1  128 bits  TLS_RSA_WITH_RC4_128_SHA     
+Accepted  TLSv1.1  112 bits  TLS_RSA_WITH_3DES_EDE_CBC_SHA
+Accepted  TLSv1.1  40 bits   TLS_RSA_EXPORT_WITH_RC4_40_MD5
+Preferred TLSv1.0  128 bits  AES128-SHA                   
+Accepted  TLSv1.0  0 bits    NULL-SHA                     
+Accepted  TLSv1.0  128 bits  ADH-AES128-SHA                DHE 512 bits
+Accepted  TLSv1.0  128 bits  TLS_RSA_WITH_RC4_128_SHA     
+Accepted  TLSv1.0  112 bits  TLS_RSA_WITH_3DES_EDE_CBC_SHA
+Accepted  TLSv1.0  40 bits   TLS_RSA_EXPORT_WITH_RC4_40_MD5
+
+  SSL Certificate:
+Signature Algorithm: sha256WithRSAEncryption
+RSA Key Strength:    1024
+
+Subject:  old.lab
+Issuer:   old.lab
+
+Not valid before: Jan  1 00:00:00 2015 GMT
+Not valid after:  Jan  1 00:00:00 2016 GMT

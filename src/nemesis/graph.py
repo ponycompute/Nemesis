@@ -154,9 +154,15 @@ class Engine:
 
         orch = self.agents["orchestrator"]
         while True:
-            notes = state["context"].get("operator_notes", [])
-            if heard := orch.hear_operator(state):
-                _apply(state, {"context": {"operator_notes": notes + heard}})
+            context = state["context"]
+            heard, decided = orch.hear_operator(state, self.agents["recon"].open_actions(
+                context, context.get("discovered_hosts", []), context.get("services", []),
+            ))
+            if heard:
+                _apply(state, {"context": {
+                    "operator_notes": context.get("operator_notes", []) + heard,
+                    "operator_decisions": context.get("operator_decisions", {}) | decided,
+                }})
             if self.session.finishing:
                 _apply(state, self._end_early(state))
             else:

@@ -10,6 +10,7 @@ built here, from the catalog and the approved scope:
 * Only tools the RoE permits are offered. The others are recorded once as
   blocked, so the audit log shows what was withheld and why.
 * Each action runs at most once, and ``Settings.max_commands`` bounds the run.
+* A check the operator asked for and approved goes first, and one they declined is not run.
 * Every action still passes both gates in :meth:`Agent.run_command`.
 """
 
@@ -20,7 +21,14 @@ from collections import Counter
 
 from ..config import Settings
 from ..roe import RulesOfEngagement, Target
-from ..state import CommandRecord, EngagementState, Finding, Service, SkippedCheck
+from ..state import (
+    CommandRecord,
+    Decision,
+    EngagementState,
+    Finding,
+    Service,
+    SkippedCheck,
+)
 from ..tools.registry import ToolRegistry
 from .base import Agent, quoted
 from .planner import Action, make_planner
@@ -119,8 +127,9 @@ class ToolAgent(Agent):
         discovered: list[str],
         services: list[Service],
         permitted: bool = True,
+        phase: str = "",
     ) -> list[Action]:
-        """This phase's actions that the RoE permits (or, if false, withholds).
+        """The actions of ``phase`` (or this agent's) that the RoE permits, or withholds.
 
         The least intrusive tools come first.
         """
@@ -131,7 +140,7 @@ class ToolAgent(Agent):
         web = self.web_endpoints(discovered, services)
         tls = self.tls_endpoints(discovered, services)
         found = []
-        for tool in self.registry.for_phase(self.phase):
+        for tool in self.registry.for_phase(phase or self.phase):
             allowed, _ = self.registry.permits(
                 tool, self.roe.max_intrusiveness, self.roe.allow_exploitation
             )
@@ -147,6 +156,17 @@ class ToolAgent(Agent):
                 found += [Action(tool, target) for target in extra]
         return found
 
+    def open_actions(
+        self, context: dict, discovered: list[str], services: list[Service]
+    ) -> list[Action]:
+        """The permitted actions of every phase that is not over, for the operator to ask for."""
+        run_checks = {"recon"} | ({"exploit"} if self.roe.allow_exploitation else set())
+        return [
+            action for phase, flag in self.planner.phases
+            if phase in run_checks and not context.get(flag)
+            for action in self.actions(discovered, services, phase=phase)
+        ]
+
     def run_tools(self, state: EngagementState) -> dict:
         """Run this phase's checks and return the state update."""
         records: list[CommandRecord] = []
@@ -160,7 +180,15 @@ class ToolAgent(Agent):
         stopped = ""
 
         notes: list[str] = list(context.get("operator_notes", []))
-        while remaining := [a for a in self.actions(discovered, services) if a not in done]:
+        decisions: dict[str, Decision] = dict(context.get("operator_decisions", {}))
+
+        def left(approved: bool | None = None) -> list[Action]:
+            """What has not run, or the part of it with this decision by the operator."""
+            verdicts = {command: d.approved for command, d in decisions.items()}
+            return [a for a in self.actions(discovered, services) if a not in done
+                    and (approved is None or verdicts.get(a.command) is approved)]
+
+        while remaining := [a for a in left() if a not in left(approved=False)]:
             if used >= self.settings.max_commands:
                 stopped = f"the limit of {self.settings.max_commands} commands was reached"
                 break
@@ -174,8 +202,18 @@ class ToolAgent(Agent):
                 "findings": state.get("findings", []) + findings,
                 "context": {**context, "operator_notes": notes},
             }
-            notes += self.hear_operator(seen)
-            action = self.planner.choose_action(seen, self.phase, remaining)
+            heard, decided = self.hear_operator(seen, [
+                a for a in self.open_actions(context, discovered, services) if a not in done
+            ])
+            notes += heard
+            decisions |= decided
+            if decided:  # what is left to choose from has changed
+                continue
+            if approved := left(approved=True):
+                action, reason = approved[0], "The operator asked for this check."
+            else:
+                action = self.planner.choose_action(seen, self.phase, remaining)
+                reason = self.planner.reason
             if action is None:
                 stopped = "the planner ended the phase"
                 break
@@ -183,7 +221,7 @@ class ToolAgent(Agent):
             self.session.emit(
                 "command_started", agent=self.role, tool=action.tool.name, target=action.target,
                 command=action.command, intensity=action.tool.intensity,
-                reason=self.planner.reason,
+                reason=reason,
             )
             record = self.run_command(state, action.command, tool=action.tool)
             self._show(record)
@@ -209,8 +247,9 @@ class ToolAgent(Agent):
         for record in records[len(records) - len(withheld):]:
             self._show(record)
 
+        declined = left(approved=False)
         skipped = context.get("skipped", []) + [
-            SkippedCheck(tool=a.tool.name, target=a.target) for a in remaining
+            SkippedCheck(tool=a.tool.name, target=a.target) for a in remaining + declined
         ]
         so_far: EngagementState = {
             **state,
@@ -220,13 +259,15 @@ class ToolAgent(Agent):
         analysis = self._analyse(so_far, records, findings)
         findings.append(self._summary(records, analysis))
         findings += self.fallback_findings(self.planner)
-        if remaining:
-            listed = [f"{a.tool.name} on {a.target}" for a in remaining[:_MAX_LISTED]]
-            if len(remaining) > _MAX_LISTED:
-                listed.append(f"and {len(remaining) - _MAX_LISTED} more")
+        for actions, why in ((remaining, stopped), (declined, "the operator declined")):
+            if not actions:
+                continue
+            listed = [f"{a.tool.name} on {a.target}" for a in actions[:_MAX_LISTED]]
+            if len(actions) > _MAX_LISTED:
+                listed.append(f"and {len(actions) - _MAX_LISTED} more")
             findings.append(self.note(
-                self._target(), f"{self.label} not run: {len(remaining)}",
-                f"Not run because {stopped}: {'; '.join(listed)}.",
+                self._target(), f"{self.label} not run: {len(actions)}",
+                f"Not run because {why}: {'; '.join(listed)}.",
             ))
         return {
             "commands": records,
@@ -238,6 +279,7 @@ class ToolAgent(Agent):
                 "services": services,
                 "skipped": skipped,
                 "operator_notes": notes,
+                "operator_decisions": decisions,
             },
             "messages": [{"role": self.role, "content": analysis or findings[-1].title}],
         }

@@ -205,6 +205,11 @@ impl App {
             // A decision takes one key of its own, so that no message can be taken for one.
             if chat.run.exit.is_none() && chat.transcript.question().is_some() {
                 let yes = match key.code {
+                    // It may belong to a message that was being typed when the question came.
+                    KeyCode::Char('y') if !ctrl && chat.transcript.just_asked() => {
+                        self.notice = Some(("Too soon. Press y again to approve.".into(), false));
+                        return;
+                    }
                     KeyCode::Char('y') if !ctrl => true,
                     KeyCode::Char('n') if !ctrl => false,
                     KeyCode::Esc => false,
@@ -368,6 +373,7 @@ pub mod tests {
             panic!("no run was started")
         };
         chat.transcript = crate::transcript::tests::sample();
+        chat.transcript.asked = None; // long enough ago to be answered
         app
     }
 
@@ -436,6 +442,27 @@ pub mod tests {
             assert_eq!(given, Some(answer), "{key:?}");
             assert_eq!(app.prompt.value(), "");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_y_typed_as_the_question_appears_does_not_approve() {
+        let mut app = at_question();
+        let Screen::Chat(chat) = &mut app.screen else {
+            unreachable!()
+        };
+        chat.transcript.asked = Some(Instant::now());
+        press(&mut app, KeyCode::Char('y'));
+        let Screen::Chat(chat) = &mut app.screen else {
+            unreachable!()
+        };
+        assert!(chat.transcript.question().is_some() && app.notice.is_some());
+        chat.transcript.asked = None;
+        press(&mut app, KeyCode::Char('y'));
+        let Screen::Chat(chat) = &app.screen else {
+            unreachable!()
+        };
+        assert!(chat.transcript.question().is_none());
     }
 
     #[cfg(unix)]
